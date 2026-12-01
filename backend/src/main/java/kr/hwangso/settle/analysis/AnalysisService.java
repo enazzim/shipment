@@ -1,5 +1,6 @@
 package kr.hwangso.settle.analysis;
 
+import kr.hwangso.settle.receipt.RawCheckRules;
 import kr.hwangso.settle.master.MasterRepository;
 import kr.hwangso.settle.report.ReportRules;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -11,7 +12,7 @@ import java.util.*;
 /**
  * 분석 3종(F9).
  * R1 공판장별 실적: 팩스 공판 결과(auction_result)를 판매일 기준으로 합친다.
- * R2 인큐 출고 대비 출하: 출고 기간의 예상 박스 = 출고 수량 × 품목 예상 박스, 실제 = 입고 환산 박스(시차만큼 뒤 기간).
+ * R2 인큐 출고 대비 출하: 출고 기간의 예상 박스 = 출고 수량 × 품목 예상 박스, 실제 = 시차만큼 뒤 기간의 원물 입고 환산 박스(원물 콘티 × 2). 원물이 입력되지 않은 회원은 선별 출하 환산 박스.
  * R3 등급 비율: 확정된 정산의 줄을 입고일 기준으로 회원 × 등급으로 합친다(F7과 같은 기준).
  */
 @Service
@@ -58,7 +59,8 @@ public class AnalysisService {
     // ───────────────────────── R2 인큐 출고 대비 출하 ─────────────────────────
 
     public record IncuRow(long memberId, int memberNo, String memberName, boolean withdrawn, long issuedUnits, long expectedBoxes,
-                          long actualBoxes, long diff, Double lossPct, boolean exceeded) {}
+                          long actualBoxes, long diff, Double lossPct, boolean exceeded,
+                          long rawBoxes, long shippedBoxes, String basis) {}
 
     public record IncuCompare(LocalDate from, LocalDate to, LocalDate shipFrom, LocalDate shipTo, int lagDays, double tolerance,
                               List<IncuRow> rows, long totalExpected, long totalActual, Double totalLossPct, long exceededCount) {}
@@ -77,6 +79,11 @@ public class AnalysisService {
                  WHERE x.issue_date BETWEEN :f AND :t GROUP BY x.member_id
                 """).param("f", from).param("t", to)
                 .query((rs, n) -> { expected.put(rs.getLong(1), new long[]{rs.getLong(2), rs.getLong(3)}); return 0; }).list();
+        int contiBoxes = RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES)));
+        Map<Long, Long> raw = new HashMap<>();       // memberId → 원물 입고 환산 박스(원물 콘티 × 환산)
+        jdbc.sql("SELECT member_id, SUM(raw_conti) FROM receipt WHERE receipt_date BETWEEN :f AND :t GROUP BY member_id")
+                .param("f", shipFrom).param("t", shipTo)
+                .query((rs, n) -> { raw.put(rs.getLong(1), RawCheckRules.rawBoxes((int) rs.getLong(2), contiBoxes)); return 0; }).list();
         Map<Long, Long> actual = new HashMap<>();
         jdbc.sql("""
                 SELECT r.member_id, SUM(rl.input_qty * o.boxes_per_unit)
@@ -89,10 +96,11 @@ public class AnalysisService {
         jdbc.sql("SELECT id, member_no, name, status = 'WITHDRAWN' FROM member ORDER BY sort_order, member_no, id").query((rs, n) -> {
             long id = rs.getLong(1);
             long[] e = expected.getOrDefault(id, new long[]{0, 0});
-            long a = actual.getOrDefault(id, 0L);
+            long shipped = actual.getOrDefault(id, 0L), rawB = raw.getOrDefault(id, 0L);
+            long a = AnalysisRules.basisBoxes(rawB, shipped);
             if (e[0] == 0 && a == 0) return 0;     // 출고도 입고도 없는 회원은 표에서 뺀다
             rows.add(new IncuRow(id, rs.getInt(2), rs.getString(3), rs.getBoolean(4), e[0], e[1], a, a - e[1],
-                    AnalysisRules.lossPct(e[1], a), AnalysisRules.exceeded(e[1], a, tol)));
+                    AnalysisRules.lossPct(e[1], a), AnalysisRules.exceeded(e[1], a, tol), rawB, shipped, rawB > 0 ? "RAW" : "SHIPPED"));
             return 0;
         }).list();
         // 인큐를 안 가져간 회원의 입고는 비교 대상이 아니므로 합계는 출고가 있는 회원만

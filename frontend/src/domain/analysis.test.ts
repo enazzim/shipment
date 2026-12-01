@@ -77,6 +77,15 @@ describe('R2 인큐 출고 대비 출하', () => {
     expect(c.rows[2]).toMatchObject({ expectedBoxes: 0, actualBoxes: 100, lossPct: null, exceeded: false });
     expect([c.totalExpected, c.totalActual, c.totalLossPct, c.exceededCount]).toEqual([1000, 750, 25, 1]);
   });
+  it('원물 입고가 있으면 원물 박스로, 없으면 선별 출하 박스로 비교한다', () => {
+    const raw = [
+      { memberId: 1, date: '2026-11-12', boxes: 540, rawBoxes: 560 },     // 원물 560 → 손실 6.7%
+      { memberId: 2, date: '2026-11-13', boxes: 210 },                    // 원물 미입력 → 출하 210
+    ];
+    const r = incuCompareFrom(MEMBERS, ISSUES, raw, '2026-11-01', '2026-11-05', 10, 0.1);
+    expect(r.rows[0]).toMatchObject({ rawBoxes: 560, shippedBoxes: 540, actualBoxes: 560, basis: 'RAW', diff: -40, lossPct: 6.7, exceeded: false });
+    expect(r.rows[1]).toMatchObject({ rawBoxes: 0, shippedBoxes: 210, actualBoxes: 210, basis: 'SHIPPED', exceeded: true });
+  });
   it('허용률·시차를 바꾸면 결과가 바뀜', () => {
     expect(incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 10, 0.05).exceededCount).toBe(2);
     const z = incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 0, 0.1);

@@ -1006,7 +1006,7 @@ function demoApi(): Api {
     analysisIncu: async (from, to, lag, tolerance) => {
       const items = incu.listItems();
       return incuCompareFrom(MEMBERS, incu.listIssues().map(i => ({ memberId: i.memberId, issueDate: i.issueDate, units: i.qty, expectedPerUnit: items.find(x => x.id === i.itemId)?.expectedBoxes ?? 0 })),
-        receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0) })),
+        receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0), rawBoxes: r.raw * settingsState.rawContiBoxes })),
         from, to, lag ?? 10, tolerance ?? 0.1);
     },
     analysisGradeRatio: async (span, date) => gradeRatioFrom(demoFacts(), OUTLETS, span, date, 7),
