@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GROUP_DEFAULTS, RATE_META, applyRounding, canMove, emptyOutletDraft, formatRateValue, moveIds, orderIds,
   percentToRatio, rateStatuses, rateTextFromValue, rateValueFromText, ratioToPercent, toOutletInput,
-  validateOutletDraft, validateRateText, validateWindowDays, type OrderItem,
+  validateOutletDraft, validateContiBoxes, validateRateText, validateWindowDays, type OrderItem,
 } from './master';
 import type { RateRow } from './types';
 
@@ -142,5 +142,11 @@ describe('끝수 처리(서버와 같은 계산, 화면 예시용)', () => {
     expect(validateWindowDays('7')).toBeNull();
     expect(validateWindowDays('31')).toBeNull();
     for (const bad of ['0', '32', '', '1.5', 'a']) expect(validateWindowDays(bad), bad).not.toBeNull();
+  });
+
+  it('원물 1콘티의 종이박스 수는 1~10', () => {
+    expect(validateContiBoxes('2')).toBeNull();
+    expect(validateContiBoxes('10')).toBeNull();
+    for (const bad of ['0', '11', '', '2.5', 'a']) expect(validateContiBoxes(bad), bad).not.toBeNull();
   });
 });

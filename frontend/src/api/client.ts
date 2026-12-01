@@ -20,7 +20,7 @@ import {
   checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
 } from '../domain/settlementFlow';
 import { DEFAULT_CHECK, DEFAULT_CONTI_BOXES, cleanMemo, isEmptyRow, rawCheck, rawWarning, sameOverRequested, sameRaw, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
-import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft, validateWindowDays } from '../domain/master';
+import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateContiBoxes, validateOutletDraft, validateWindowDays } from '../domain/master';
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { draftFrom, validateDraft } from '../domain/member';
@@ -405,7 +405,7 @@ function demoApi(): Api {
       ['NH_COMMISSION', 0.1, '이마트 농협 수수료(참고)']] as [string, number, string][]
   ).map(([type, value, memo], i) => ({ id: i + 1, type, value, effectiveFrom: '2025-10-01', memo }));
   let checkState: CheckRules = { ...DEFAULT_CHECK };
-  let settingsState: MasterSettings = { commissionRounding: 'TEN_HALF_UP', avgPriceRounding: 'TEN_DOWN', avgPriceWindowDays: 7 };
+  let settingsState: MasterSettings = { commissionRounding: 'TEN_HALF_UP', avgPriceRounding: 'TEN_DOWN', avgPriceWindowDays: 7, rawContiBoxes: DEFAULT_CONTI_BOXES };
   const issuerRows: Issuer[] = [
     { id: 1, name: '황소작목반', isDefault: true }, { id: 2, name: '농업회사법인 진주농원', isDefault: false },
   ];
@@ -508,7 +508,7 @@ function demoApi(): Api {
     const to = addDays(r.date, settingsState.avgPriceWindowDays);   // 기준정보의 평균 시세 기간(서버와 같음)
     const warnings: string[] = [];
     const sortedBoxes = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
-    const rawNote = rawWarning(r.raw, rawCheck(r.raw, DEFAULT_CONTI_BOXES, sortedBoxes, r.loss));
+    const rawNote = rawWarning(r.raw, rawCheck(r.raw, settingsState.rawContiBoxes, sortedBoxes, r.loss));
     const notices: string[] = rawNote ? [rawNote] : [];   // 참고용 — 확정을 막지 않는다
     const appliedPrices: Record<string, number> = {};
     const priceSource: Record<string, string> = {};
@@ -547,7 +547,7 @@ function demoApi(): Api {
     }
     extras.push(...manual);
     const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied,
-      transportBoxes: r.raw > 0 ? r.raw * DEFAULT_CONTI_BOXES : null, extras });
+      transportBoxes: r.raw > 0 ? r.raw * settingsState.rawContiBoxes : null, extras });
     if (m.transportApplied && r.raw <= 0) {
       notices.push('운송비를 선별 박스 기준으로 계산했습니다(원물 입고 콘티가 입력되지 않았습니다). 원물 콘티를 입력하면 입고 박스 기준으로 계산됩니다.');
     }
@@ -557,7 +557,7 @@ function demoApi(): Api {
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
     return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
       settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
-      intake: r.raw > 0 ? { rawConti: r.raw, rawBoxes: r.raw * DEFAULT_CONTI_BOXES, lossBoxes: r.loss } : null,
+      intake: r.raw > 0 ? { rawConti: r.raw, rawBoxes: r.raw * settingsState.rawContiBoxes, lossBoxes: r.loss } : null,
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
@@ -749,6 +749,8 @@ function demoApi(): Api {
       if (!ok(s.avgPriceRounding)) throw new Error('공판장 평균 시세 끝수 처리 방식을 선택해 주세요');
       const err = validateWindowDays(String(s.avgPriceWindowDays));
       if (err) throw new Error(err);
+      const err2 = validateContiBoxes(String(s.rawContiBoxes));
+      if (err2) throw new Error(err2);
       settingsState = { ...s };
       return { ...settingsState };
     },
@@ -799,7 +801,7 @@ function demoApi(): Api {
       Object.assign(x, { name, representative: i.representative?.trim() || null, address: i.address?.trim() || null, phone: i.phone?.trim() || null });
       if (wantDefault && !x.isDefault) issuerRows.forEach(v => { v.isDefault = v.id === id; });
     },
-    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)), rawContiBoxes: DEFAULT_CONTI_BOXES }),
+    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)), rawContiBoxes: settingsState.rawContiBoxes }),
     // 서버와 같은 규칙: 먼저 전체를 검증(하나라도 틀리면 아무것도 저장 안 함), 요청에 든 출고처만 반영, 정산된 입고는 거부
     saveGrid: async (date, seq, rows) => {
       const info = Object.fromEntries(OUTLETS.map(o => [o.code, { name: o.name, active: o.active }]));
@@ -885,7 +887,7 @@ function demoApi(): Api {
     pending: async () => receipts.filter(r => r.status === 'OPEN').map(r => {
       const m = MEMBERS.find(x => x.id === r.memberId)!;
       const sorted = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
-      const c = rawCheck(r.raw, DEFAULT_CONTI_BOXES, sorted, r.loss);
+      const c = rawCheck(r.raw, settingsState.rawContiBoxes, sorted, r.loss);
       return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq,
         lines: Object.keys(r.qty).length, rawConti: r.raw, rawBoxes: c.rawBoxes, sortedBoxes: sorted, lossBoxes: r.loss, diff: c.diff, check: c.status, memo: r.memo };
     }),
@@ -966,10 +968,10 @@ function demoApi(): Api {
       const confirmed = settlements.some(s => s.receiptId === r.id && s.status === 'CONFIRMED');
       return {
         receiptId: r.id, date: r.date, seq: r.seq, memberId: m.id, memberNo: m.memberNo, memberName: m.name, rawConti: r.raw,
-        rawBoxesSnapshot: confirmed && r.raw > 0 ? r.raw * DEFAULT_CONTI_BOXES : null,
+        rawBoxesSnapshot: confirmed && r.raw > 0 ? r.raw * settingsState.rawContiBoxes : null,
         sortedBoxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0), lossBoxes: r.loss, settled: r.status === 'SETTLED', memo: r.memo,
       };
-    }), from, to, onlyIssues, DEFAULT_CONTI_BOXES),
+    }), from, to, onlyIssues, settingsState.rawContiBoxes),
     authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
     authSetup: async () => { /* 데모 모드는 로그인이 없다 */ },
     authLogin: async () => { /* 데모 모드는 로그인이 없다 */ },

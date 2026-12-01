@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Api } from '../../api/client';
 import type { MasterSettings } from '../../domain/types';
-import { ROUNDING_OPTIONS, applyRounding, validateWindowDays } from '../../domain/master';
+import { ROUNDING_OPTIONS, applyRounding, validateContiBoxes, validateWindowDays } from '../../domain/master';
 import { errorMessage } from '../../domain/member';
 import { won } from '../../domain/settlement';
 
@@ -9,23 +9,24 @@ import { won } from '../../domain/settlement';
 export function SettingsSection({ api }: { api: Api }) {
   const [s, setS] = useState<MasterSettings | null>(null);
   const [days, setDays] = useState('7');
+  const [conti, setConti] = useState('2');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.settings().then(v => { setS(v); setDays(String(v.avgPriceWindowDays)); }).catch(e => setErr(errorMessage(e)));
+    api.settings().then(v => { setS(v); setDays(String(v.avgPriceWindowDays)); setConti(String(v.rawContiBoxes)); }).catch(e => setErr(errorMessage(e)));
   }, [api]);
 
   if (!s) return <p className={err ? 'bad' : 'msg'}>{err || '불러오는 중…'}</p>;
 
   const save = async () => {
-    const problem = validateWindowDays(days);
+    const problem = validateWindowDays(days) ?? validateContiBoxes(conti);
     if (problem) { setErr(problem); return; }
     setSaving(true); setErr(''); setMsg('');
     try {
-      const saved = await api.saveSettings({ ...s, avgPriceWindowDays: Number(days) });
-      setS(saved); setDays(String(saved.avgPriceWindowDays)); setMsg('저장했습니다. 다음 정산부터 적용됩니다.');
+      const saved = await api.saveSettings({ ...s, avgPriceWindowDays: Number(days), rawContiBoxes: Number(conti) });
+      setS(saved); setDays(String(saved.avgPriceWindowDays)); setConti(String(saved.rawContiBoxes)); setMsg('저장했습니다. 다음 정산부터 적용됩니다.');
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -53,6 +54,10 @@ export function SettingsSection({ api }: { api: Api }) {
         <label>평균 시세 기간(일)
           <input inputMode="numeric" value={days} onChange={e => setDays(e.target.value)} />
           <span className="eg">입고일부터 며칠 동안의 공판 결과로 평균을 낼지</span>
+        </label>
+        <label>원물 1콘티 = 종이박스(개)
+          <input inputMode="numeric" aria-label="원물 1콘티 종이박스" value={conti} onChange={e => setConti(e.target.value)} />
+          <span className="eg">원물 대조와 운송비(입고 박스 × 단가)의 기준. 쿠팡·이마트 출고 콘티와는 별개입니다.</span>
         </label>
       </div>
       <p className="hint">

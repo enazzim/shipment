@@ -185,6 +185,11 @@ export function applyRounding(option: string, n: number): number {
   }
 }
 
+export function validateContiBoxes(text: string): string | null {
+  if (!/^\d+$/.test(text.trim()) || Number(text) < 1 || Number(text) > 10) return '원물 1콘티의 종이박스 수는 1~10 사이로 입력해 주세요';
+  return null;
+}
+
 export function validateWindowDays(text: string): string | null {
   if (!/^\d+$/.test(text.trim()) || Number(text) < 1 || Number(text) > 31) return '평균 시세 기간은 1~31일 사이로 입력해 주세요';
   return null;

@@ -2,6 +2,7 @@ package kr.hwangso.settle.master;
 
 import kr.hwangso.settle.common.AuditLog;
 import kr.hwangso.settle.domain.settlement.OutletGroup;
+import kr.hwangso.settle.receipt.RawCheckRules;
 import kr.hwangso.settle.receipt.ReceiptCheckRules;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -248,13 +249,14 @@ public class MasterAdminService {
 
     // ───────────────────────── 끝수 처리·평균 시세 설정 ─────────────────────────
 
-    public record Settings(String commissionRounding, String avgPriceRounding, int avgPriceWindowDays) {}
+    public record Settings(String commissionRounding, String avgPriceRounding, int avgPriceWindowDays, int rawContiBoxes) {}
 
     public Settings settings() {
         return new Settings(
                 master.setting("commission.rounding", "TEN_HALF_UP"),
                 master.setting("avgprice.rounding", "TEN_DOWN"),
-                Integer.parseInt(master.setting("avgprice.window.days", "7")));
+                Integer.parseInt(master.setting("avgprice.window.days", "7")),
+                RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES))));
     }
 
     @Transactional
@@ -262,10 +264,12 @@ public class MasterAdminService {
         if (in == null || !ROUNDING.contains(in.commissionRounding())) throw new IllegalArgumentException("수수료 끝수 처리 방식을 선택해 주세요");
         if (!ROUNDING.contains(in.avgPriceRounding())) throw new IllegalArgumentException("공판장 평균 시세 끝수 처리 방식을 선택해 주세요");
         if (in.avgPriceWindowDays() < 1 || in.avgPriceWindowDays() > 31) throw new IllegalArgumentException("평균 시세 기간은 1~31일 사이로 입력해 주세요");
+        if (in.rawContiBoxes() < 1 || in.rawContiBoxes() > 10) throw new IllegalArgumentException("원물 1콘티의 종이박스 수는 1~10 사이로 입력해 주세요");
         Settings before = settings();
         putSetting("commission.rounding", in.commissionRounding());
         putSetting("avgprice.rounding", in.avgPriceRounding());
         putSetting("avgprice.window.days", String.valueOf(in.avgPriceWindowDays()));
+        putSetting("raw.conti.boxes", String.valueOf(in.rawContiBoxes()));
         audit.record("SETTING", 0, "UPDATE", settingsMap(before), settingsMap(in));
         return settings();
     }
@@ -278,7 +282,7 @@ public class MasterAdminService {
     private static Map<String, Object> settingsMap(Settings s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("commissionRounding", s.commissionRounding()); m.put("avgPriceRounding", s.avgPriceRounding());
-        m.put("avgPriceWindowDays", s.avgPriceWindowDays());
+        m.put("avgPriceWindowDays", s.avgPriceWindowDays()); m.put("rawContiBoxes", s.rawContiBoxes());
         return m;
     }
 
