@@ -291,7 +291,12 @@ public class SettlementService {
         }
         extras.addAll(manual);
 
-        SettlementInput input = new SettlementInput(lines, head.packing(), member.transportApplied(), extras);
+        // 운송비는 농가→선별장으로 실어 온 원물 기준(입고 콘티 × 환산 박스 × 단가). 원물을 입력하지 않았으면 선별 박스로 계산한다.
+        Long transportBoxes = head.rawConti() > 0 ? RawCheckRules.rawBoxes(head.rawConti(), contiBoxes) : null;
+        if (member.transportApplied() && transportBoxes == null) {
+            notices.add("운송비를 선별 박스 기준으로 계산했습니다(원물 입고 콘티가 입력되지 않았습니다). 원물 콘티를 입력하면 입고 박스 기준으로 계산됩니다.");
+        }
+        SettlementInput input = new SettlementInput(lines, head.packing(), member.transportApplied(), transportBoxes, extras);
         return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings, notices, RawIntake.of(head.rawConti(), contiBoxes, head.lossBoxes()),
                 incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded);
     }

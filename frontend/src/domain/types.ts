@@ -205,6 +205,8 @@ export interface SettlementInput {
   lines: OutletLine[];
   packingBoxesUsed: number;
   transportApplied: boolean;
+  /** 운송비 대상 박스(입고 원물 콘티 × 환산). 없으면 선별 환산 박스 합(원물 미입력 입고) */
+  transportBoxes?: number | null;
   extras: ExtraDeduction[];
 }
 

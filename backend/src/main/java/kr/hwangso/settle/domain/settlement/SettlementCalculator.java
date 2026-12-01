@@ -44,7 +44,8 @@ public final class SettlementCalculator {
                 .apply(BigDecimal.valueOf(commissionBase).multiply(rates.commissionRate()));
         ded.add(new DeductionLine(DeductionType.COMMISSION, null, 0, 0, commission));
 
-        long transportBoxes = input.transportApplied() ? totalBoxes : 0;
+        long transportBoxes = !input.transportApplied() ? 0
+                : input.transportBoxes() != null ? input.transportBoxes() : totalBoxes;
         ded.add(auto(DeductionType.TRANSPORT, transportBoxes, rates.transportPerBox()));
 
         for (ExtraDeduction e : input.extras()) {

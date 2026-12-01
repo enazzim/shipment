@@ -85,6 +85,18 @@ class SettlementCalculatorTest {
     }
 
     @Test
+    @DisplayName("운송비: 입고 원물 박스가 있으면 선별 박스가 아니라 입고 박스(콘티 × 2) × 330원")
+    void transportUsesIntakeBoxes() {
+        var lines = List.of(OutletLine.of("SPECIAL", "특", MARKET_GRADE, 18, 1, 10_000));   // 선별 18박스
+        var r = calc.calculate(new SettlementInput(lines, 0, true, 20L, List.of()), rates);   // 원물 10콘티 = 20박스
+        assertEquals(6_600, r.deductionOf(DeductionType.TRANSPORT));
+        assertEquals(20, r.deductions().stream().filter(d -> d.type() == DeductionType.TRANSPORT).findFirst().orElseThrow().qty());
+        assertEquals(0, calc.calculate(new SettlementInput(lines, 0, false, 20L, List.of()), rates)
+                .deductionOf(DeductionType.TRANSPORT), "운송 미이용이면 입고 박스가 있어도 0원");
+        assertThrows(IllegalArgumentException.class, () -> new SettlementInput(lines, 0, true, -1L, List.of()));
+    }
+
+    @Test
     @DisplayName("운송비: 운송 이용 회원만 전체 박스 × 330원")
     void transportOnlyWhenApplied() {
         var lines = List.of(OutletLine.of("SPECIAL", "특", MARKET_GRADE, 10, 1, 10_000));

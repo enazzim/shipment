@@ -56,7 +56,7 @@ export function calculate(input: SettlementInput, rates: RateSnapshot = DEFAULT_
     auto('PACKING_BOX', input.packingBoxesUsed, rates.packingBoxFee),
     auto('FREIGHT', freightBoxes, rates.freightPerBox),
     { type: 'COMMISSION', memo: null, qty: 0, unitPrice: 0, amount: commission },
-    auto('TRANSPORT', input.transportApplied ? totalBoxes : 0, rates.transportPerBox),
+    auto('TRANSPORT', !input.transportApplied ? 0 : input.transportBoxes ?? totalBoxes, rates.transportPerBox),
     ...input.extras.map(e => ({ type: e.type, memo: e.memo, qty: 0, unitPrice: 0, amount: e.amount })),
   ];
   const deductionTotal = deductions.reduce((s, d) => s + d.amount, 0);

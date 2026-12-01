@@ -546,7 +546,11 @@ function demoApi(): Api {
       }
     }
     extras.push(...manual);
-    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied, extras });
+    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied,
+      transportBoxes: r.raw > 0 ? r.raw * DEFAULT_CONTI_BOXES : null, extras });
+    if (m.transportApplied && r.raw <= 0) {
+      notices.push('운송비를 선별 박스 기준으로 계산했습니다(원물 입고 콘티가 입력되지 않았습니다). 원물 콘티를 입력하면 입고 박스 기준으로 계산됩니다.');
+    }
 
     const prev = latestOfReceipt(r.id);
     const prevConfirmed = prev?.status === 'CONFIRMED' ? prev : undefined;
