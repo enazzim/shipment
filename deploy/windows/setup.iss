@@ -1,10 +1,10 @@
 ; Inno Setup 6 스크립트 — 황소작목반 출하·정산 설치 파일(setup.exe)
 ; 만들기: build-release.cmd 로 release\ 를 만들고, release\jre(JRE 21)와 release\tools\hwangso-settle.exe(WinSW-x64.exe 이름 변경)를
 ;        release\tools\mariadb.msi(MariaDB 11.8 MSI)도 넣은 뒤 이 파일을 Inno Setup 으로 컴파일한다. 설치 PC 에 MariaDB 가 이미 있으면 MSI 설치는 건너뛴다.
-; 주의: 컴파일은 확인했지만 실제 PC 에 설치해 보는 시험은 아직 하지 못했다. 설치 PC(또는 가상 PC)에서 확인이 필요하다.
+; 주의: 개발 PC 에 설치해 보다가 발견한 문제(개발용 hwangso 계정과 이름 충돌 → 전용 계정 hwangso_app, 덮어 설치 때 기존 서비스 정지·제거)를 고쳤다. 사무실 PC 에서의 확인은 아직 필요하다.
 
 #define AppName "황소작목반 출하·정산"
-#define AppVer "1.1.0"
+#define AppVer "1.3.0"
 
 [Setup]
 AppId={{7B1C2D55-5A0E-4C2B-9E55-1A2B3C4D5E6F}
@@ -213,6 +213,22 @@ var
 begin
   if not Exec(File_, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     RaiseException(Msg + ' (코드 ' + IntToStr(Code) + ')');
+end;
+
+{ 덮어 설치(업그레이드): 이미 등록된 서비스를 먼저 멈추고 제거해야 파일(jar)을 바꾸고 서비스를 다시 등록할 수 있다.
+  서비스가 시작 중에 멈춰 있거나 계속 다시 시작하는 상태여도 정지 요청으로 정리된다. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: string;
+  Code: Integer;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\hwangso-settle.exe');
+  if FileExists(Exe) then begin
+    Exec(Exe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Exec(Exe, 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Sleep(3000);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

@@ -14,6 +14,7 @@
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>8</keepFiles>
   </log>
+  <env name="SPRING_DATASOURCE_USERNAME" value="hwangso_app"/>
   <env name="HWANGSO_DB_PASSWORD" value="@DB_PASSWORD@"/>
   <env name="HWANGSO_BACKUP_DIR" value="@BACKUP_DIR@"/>
   <env name="SPRING_DATASOURCE_URL" value="jdbc:mariadb://127.0.0.1:@DB_PORT@/hwangso?useUnicode=true&amp;characterEncoding=utf8"/>
