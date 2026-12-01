@@ -1,0 +1,20 @@
+# build
+backend/build/
+backend/.gradle/
+frontend/node_modules/
+frontend/dist/
+*.log
+# secrets
+deploy/windows/backup.cnf
+backend/src/main/resources/application-local.yml
+.env
+# IDE
+.idea/
+.vscode/
+*.iml
+deploy/windows/release/
+deploy/windows/*.exe
+
+# local DB credentials (never commit)
+db/
+*.exe

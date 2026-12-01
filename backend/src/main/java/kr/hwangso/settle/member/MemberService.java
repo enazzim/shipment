@@ -1,0 +1,153 @@
+package kr.hwangso.settle.member;
+
+import kr.hwangso.settle.domain.settlement.MembershipFeePolicy;
+import kr.hwangso.settle.master.MasterRepository;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+
+@Service
+public class MemberService {
+
+    /** 법인통장 장부의 입회비 분류(F10 장부와 같은 이름을 쓴다). */
+    static final String ENTRY_FEE_CATEGORY = "입회비";
+
+    private final MemberRepository repo;
+    private final MasterRepository master;
+    private final JdbcClient jdbc;
+
+    public MemberService(MemberRepository repo, MasterRepository master, JdbcClient jdbc) {
+        this.repo = repo;
+        this.master = master;
+        this.jdbc = jdbc;
+    }
+
+    // ───────── 등록·수정 ─────────
+
+    @Transactional
+    public long register(Member input) {
+        Member m = MemberRules.normalize(input);
+        ensureNumberFree(m.memberNo(), 0);
+        if (m.sortOrder() <= 0) m = withSortOrder(m, repo.nextSortOrder());
+        long id = repo.insert(m);
+        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid());
+        return id;
+    }
+
+    @Transactional
+    public void update(long id, Member input) {
+        Member old = repo.findById(id).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + id));
+        Member m = MemberRules.normalize(input);
+        // 정상 회원일 때만 번호 중복을 검사한다(탈퇴 회원 번호는 재가입 때 검사).
+        if ("ACTIVE".equals(old.status())) ensureNumberFree(m.memberNo(), id);
+        if (m.sortOrder() <= 0) m = withSortOrder(m, old.sortOrder());
+        repo.update(id, m);
+        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid());
+    }
+
+    private void ensureNumberFree(int memberNo, long excludeId) {
+        repo.activeNameByNo(memberNo, excludeId).ifPresent(name -> {
+            throw new IllegalArgumentException("회원번호 %d번은 이미 %s 님이 쓰고 있습니다".formatted(memberNo, name));
+        });
+    }
+
+    private static Member withSortOrder(Member m, int sortOrder) {
+        return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(),
+                m.bankName(), m.bankAccount(), m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(),
+                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder);
+    }
+
+    /** 입회비 납부액을 법인통장 장부(수입)에 한 줄로 맞춘다. 0원이면 장부 줄을 지운다. */
+    private void syncEntryFee(long memberId, String name, LocalDate date, long amount) {
+        var existing = jdbc.sql("SELECT id FROM ledger_entry WHERE member_id = :m AND category = :c ORDER BY id LIMIT 1")
+                .param("m", memberId).param("c", ENTRY_FEE_CATEGORY).query(Long.class).optional();
+        if (amount <= 0) {
+            existing.ifPresent(lid -> jdbc.sql("DELETE FROM ledger_entry WHERE id = :id").param("id", lid).update());
+            return;
+        }
+        if (existing.isPresent()) {
+            jdbc.sql("UPDATE ledger_entry SET amount = :a, memo = :memo WHERE id = :id")
+                    .param("a", amount).param("memo", "입회비 - " + name).param("id", existing.get()).update();
+        } else {
+            jdbc.sql("""
+                    INSERT INTO ledger_entry (entry_date, direction, category, amount, member_id, memo)
+                    VALUES (:d, 'IN', :c, :a, :m, :memo)
+                    """)
+                    .param("d", date).param("c", ENTRY_FEE_CATEGORY).param("a", amount)
+                    .param("m", memberId).param("memo", "입회비 - " + name).update();
+        }
+    }
+
+    // ───────── 탈퇴·재가입 ─────────
+
+    /** 탈퇴 전 확인: 미수 인큐 대금, 미차감 이월, 미정산 입고, 미차감 회비 */
+    public record WithdrawCheck(long unpaidIncu, long pendingCarryOver, long openReceipts,
+                                long unpaidFeeMonths, long unpaidFeeAmount) {
+        public boolean clean() {
+            return unpaidIncu == 0 && pendingCarryOver == 0 && openReceipts == 0 && unpaidFeeMonths == 0;
+        }
+    }
+
+    public WithdrawCheck withdrawCheck(long memberId, LocalDate at) {
+        Member member = repo.findById(memberId)
+                .orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
+        long incu = jdbc.sql("""
+                SELECT COALESCE(SUM(amount),0) FROM material_issue
+                 WHERE member_id = :m AND paid_direct = FALSE AND settlement_id IS NULL
+                """).param("m", memberId).query(Long.class).single();
+        long carry = jdbc.sql("""
+                SELECT COALESCE(SUM(amount),0) FROM carry_over WHERE member_id = :m AND applied_settlement_id IS NULL
+                """).param("m", memberId).query(Long.class).single();
+        long open = jdbc.sql("SELECT COUNT(*) FROM receipt WHERE member_id = :m AND status = 'OPEN'")
+                .param("m", memberId).query(Long.class).single();
+
+        // 정산 때와 같은 규칙: 마지막 공제 월(없으면 가입 월의 전달) 이후 ~ 기준 월까지
+        YearMonth last = member.lastFeeMonth() != null
+                ? YearMonth.parse(member.lastFeeMonth())
+                : YearMonth.from(member.joinedAt()).minusMonths(1);
+        long fee = master.membershipFee(at);
+        long months = new MembershipFeePolicy(fee).unpaidMonths(last, YearMonth.from(at));
+        return new WithdrawCheck(incu, carry, open, months, months * fee);
+    }
+
+    @Transactional
+    public void withdraw(long memberId, LocalDate at, String reason, boolean force) {
+        Member m = repo.findById(memberId).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
+        if (!"ACTIVE".equals(m.status())) throw new IllegalStateException("이미 탈퇴한 회원입니다");
+        if (at.isBefore(m.joinedAt())) throw new IllegalArgumentException("탈퇴일이 가입일보다 앞섭니다");
+        WithdrawCheck c = withdrawCheck(memberId, at);
+        if (!c.clean() && !force) {
+            throw new IllegalStateException(
+                    "정리되지 않은 항목이 있습니다. 인큐 미수 %,d원, 이월 %,d원, 미정산 입고 %d건, 미차감 회비 %d개월(%,d원)"
+                            .formatted(c.unpaidIncu(), c.pendingCarryOver(), c.openReceipts(),
+                                    c.unpaidFeeMonths(), c.unpaidFeeAmount()));
+        }
+        repo.changeStatus(memberId, "WITHDRAWN", at, reason);
+    }
+
+    /**
+     * 재가입: 예전 회원번호·자료를 그대로 살린다.
+     * 탈퇴해 있던 기간의 회비는 받지 않도록, 회비 공제 기준 월을 재가입 월의 전달로 올린다.
+     */
+    @Transactional
+    public void rejoin(long memberId, LocalDate at, String reason) {
+        Member m = repo.findById(memberId).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
+        if (!"WITHDRAWN".equals(m.status())) throw new IllegalStateException("탈퇴한 회원만 재가입할 수 있습니다");
+        if (m.withdrawnAt() != null && at.isBefore(m.withdrawnAt())) {
+            throw new IllegalArgumentException("재가입일이 탈퇴일보다 앞섭니다");
+        }
+        repo.activeNameByNo(m.memberNo(), memberId).ifPresent(name -> {
+            throw new IllegalStateException(
+                    "예전 회원번호 %d번을 지금 %s 님이 쓰고 있어 재가입할 수 없습니다. 번호를 정리한 뒤 다시 시도해 주세요"
+                            .formatted(m.memberNo(), name));
+        });
+        repo.changeStatus(memberId, "REJOINED", at, reason);
+
+        YearMonth start = YearMonth.from(at).minusMonths(1);
+        YearMonth last = m.lastFeeMonth() != null ? YearMonth.parse(m.lastFeeMonth()) : null;
+        if (last == null || last.isBefore(start)) repo.updateLastFeeMonth(memberId, start.toString());
+    }
+}

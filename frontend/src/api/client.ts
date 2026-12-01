@@ -1,0 +1,1024 @@
+import type {
+  GridRow, Issuer, IssuerInput, MasterSettings, Member, MemberHistory, MemberInput, Outlet, OutletAdmin, OutletInput,
+  PendingReceipt, Preview, RateInput, RateMeta, RateRow, ReceiptDay, ReceiptGrid, ExtraDeduction, StatusChangeReq, WithdrawCheck,
+  BatchRequest, BatchResult, SettlementListed, TransferRow,
+} from '../domain/types';
+import { docFromPreview, statementNote, type StatementDoc } from '../domain/statement';
+import {
+  IncuStore, type IncuOverview, type IncuPrice, type Issue, type IssueInput, type ItemInput, type Payment, type PaymentInput,
+  type PriceInput, type Purchase, type PurchaseInput, type Stocktake, type StocktakeInput,
+} from '../domain/incu';
+import {
+  gradeRatioFrom, incuCompareFrom, marketsFrom, type GradeRatio, type IncuCompare, type Markets, type Span,
+} from '../domain/analysis';
+import {
+  LedgerStore, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
+} from '../domain/ledger';
+import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
+import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type SettleFact, type Yearly } from '../domain/report';
+import {
+  checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
+} from '../domain/settlementFlow';
+import { DEFAULT_CHECK, isEmptyRow, sameOverRequested, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
+import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft, validateWindowDays } from '../domain/master';
+import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
+import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
+import { draftFrom, validateDraft } from '../domain/member';
+import { addDays, localToday, weekStartTuesday } from '../domain/date';
+
+export interface Auction {
+  id?: number; saleDate: string; marketId: number; marketName?: string; outletCode: string;
+  boxes: number; unitPrice: number; amount: number; memo?: string | null;
+}
+export interface Market { id: number; name: string; active: boolean }
+/** 한 주(화~월)의 이마트·쿠팡 시세. 시세가 없는 출고처는 키가 없다. */
+export interface WeekPrices { weekStart: string; prices: Record<string, number> }
+
+export interface PreviewRequest {
+  receiptId: number;
+  settleDate?: string;
+  priceOverrides?: Record<string, number>;
+  chargeFee: boolean;
+  includeIncu: boolean;
+  commissionExcludedCodes?: string[];
+  manualDeductions?: ExtraDeduction[];
+  issuerId?: number;
+  reason?: string;
+}
+
+export interface Api {
+  readonly demo: boolean;
+  outlets(): Promise<Outlet[]>;
+  members(includeWithdrawn?: boolean): Promise<Member[]>;
+  nextMember(): Promise<{ memberNo: number; sortOrder: number }>;
+  createMember(m: MemberInput): Promise<{ id: number }>;
+  updateMember(id: number, m: MemberInput): Promise<void>;
+  withdrawCheck(id: number, at: string): Promise<WithdrawCheck>;
+  withdrawMember(id: number, req: StatusChangeReq): Promise<void>;
+  rejoinMember(id: number, req: StatusChangeReq): Promise<void>;
+  memberHistory(id: number): Promise<MemberHistory[]>;
+  markets(): Promise<Market[]>;
+  // F2 기준정보
+  adminOutlets(): Promise<OutletAdmin[]>;
+  createOutlet(i: OutletInput): Promise<{ id: number }>;
+  updateOutlet(id: number, i: OutletInput): Promise<void>;
+  moveOutlet(id: number, dir: 'up' | 'down'): Promise<void>;
+  rateTypes(): Promise<RateMeta[]>;
+  rates(): Promise<RateRow[]>;
+  createRate(i: RateInput): Promise<{ id: number }>;
+  updateRate(id: number, i: RateInput): Promise<void>;
+  deleteRate(id: number): Promise<void>;
+  settings(): Promise<MasterSettings>;
+  saveSettings(s: MasterSettings): Promise<MasterSettings>;
+  /** 입고 입력의 이상값 강조 기준 */
+  receiptCheck(): Promise<CheckRules>;
+  saveReceiptCheck(r: CheckRules): Promise<CheckRules>;
+  createMarket(i: { name: string; active?: boolean }): Promise<{ id: number }>;
+  updateMarket(id: number, i: { name: string; active?: boolean }): Promise<void>;
+  issuers(): Promise<Issuer[]>;
+  createIssuer(i: IssuerInput): Promise<{ id: number }>;
+  updateIssuer(id: number, i: IssuerInput): Promise<void>;
+  grid(date: string, seq: number): Promise<ReceiptGrid>;
+  saveGrid(date: string, seq: number, rows: Pick<GridRow, 'memberId' | 'packingBoxes' | 'qty'>[]): Promise<ReceiptGrid>;
+  /** 최근 입력 현황(날짜·회차별 회원 수·환산 박스) */
+  receiptSummary(from: string, to: string): Promise<ReceiptDay[]>;
+  weekly(date: string): Promise<{ weekStart: string; prices: Record<string, number> }>;
+  saveWeekly(date: string, prices: Record<string, number | null>): Promise<void>;
+  recentWeekly(date: string, weeks: number): Promise<WeekPrices[]>;
+  auctions(from: string, to: string): Promise<Auction[]>;
+  addAuctions(rows: Auction[]): Promise<void>;
+  updateAuction(id: number, row: Auction): Promise<void>;
+  deleteAuction(id: number): Promise<void>;
+  /** 기간 내 공판 결과의 등급별 평균 시세(정산이 쓰는 값과 같은 계산) */
+  averages(from: string, to: string): Promise<Record<string, number>>;
+  pending(): Promise<PendingReceipt[]>;
+  preview(req: PreviewRequest): Promise<Preview>;
+  confirm(req: PreviewRequest): Promise<{ settlementId: number }>;
+  /** 새 입고 여러 건을 자동 계산으로 한꺼번에 확정(건마다 따로 저장, 실패한 건은 이유와 함께 돌려줌) */
+  confirmBatch(req: BatchRequest): Promise<BatchResult[]>;
+  /** 정산 취소(입고가 미정산으로 돌아감). 사유 필수, 그 회원의 가장 최근 정산만 */
+  cancelSettlement(id: number, reason: string): Promise<void>;
+  /** 정산일 기간의 정산 내역. includeOld 이면 대체·취소된 판도 */
+  settlements(from: string, to: string, opts?: { memberId?: number; includeOld?: boolean }): Promise<SettlementListed[]>;
+  /** 이체 목록(정산일 기준, 입금일은 그 다음 날) */
+  transfers(settleDate: string): Promise<TransferRow[]>;
+  markAllTransferred(settleDate: string): Promise<{ marked: number }>;
+  setSent(id: number, on: boolean): Promise<void>;
+  setTransferred(id: number, on: boolean): Promise<void>;
+  /** 조회(F7): 확정된 정산만, 입고일 기준 */
+  memberDetail(memberId: number, from: string, to: string): Promise<Detail>;
+  yearlySales(year: number, includeNh: boolean): Promise<Yearly>;
+  salesByOutlet(from: string, to: string): Promise<ByOutlet>;
+  /** 관리(F11): 로그인, 백업·복구, 변경 이력. 데모 모드에서는 로그인이 없고 백업·복구는 쓸 수 없다 */
+  authStatus(): Promise<AuthStatus>;
+  authSetup(password: string): Promise<void>;
+  authLogin(password: string): Promise<void>;
+  authLogout(): Promise<void>;
+  authChangePassword(current: string, next: string): Promise<void>;
+  backupStatus(): Promise<BackupStatus>;
+  backupFiles(): Promise<BackupFile[]>;
+  backupRun(): Promise<BackupResult>;
+  backupSave(settings: BackupSettings): Promise<BackupSettings>;
+  backupRestore(name: string, confirm: string): Promise<RestoreResult>;
+  backupOpenFolder(): Promise<boolean>;
+  auditLog(params: { from?: string; to?: string; entity?: string; limit?: number }): Promise<AuditPage>;
+  /** 간단 장부(F10): 법인통장 입출금, 선별 인력 월급, 운송비 월말 지급, 회계연도 요약 */
+  ledgerEntries(from: string, to: string, direction?: string, category?: string): Promise<EntryList>;
+  ledgerAddEntry(input: EntryInput): Promise<void>;
+  ledgerUpdateEntry(id: number, input: EntryInput): Promise<void>;
+  ledgerDeleteEntry(id: number): Promise<void>;
+  ledgerWorkers(): Promise<Worker[]>;
+  ledgerAddWorker(input: WorkerInput): Promise<void>;
+  ledgerUpdateWorker(id: number, input: WorkerInput): Promise<void>;
+  ledgerWages(month: string): Promise<WageMonth>;
+  ledgerPayWage(month: string, workerId: number, amount?: number, paidAt?: string): Promise<void>;
+  ledgerCancelWage(id: number): Promise<void>;
+  ledgerTransport(month: string): Promise<TransportMonth>;
+  ledgerPayTransport(month: string, transporter: string, paidAt?: string): Promise<void>;
+  ledgerCancelTransport(id: number): Promise<void>;
+  ledgerSummary(date: string): Promise<LedgerSummary>;
+  /** 분석(F9): 공판장별 실적, 인큐 출고 대비 출하, 등급 비율. 시차·허용률을 비우면 설정값(10일·10%) */
+  analysisMarkets(from: string, to: string): Promise<Markets>;
+  analysisIncu(from: string, to: string, lag?: number, tolerance?: number): Promise<IncuCompare>;
+  analysisGradeRatio(span: Span, date: string): Promise<GradeRatio>;
+  /** 인큐 자재(F8): 품목·단가, 매입, 업체 결제, 회원 출고, 실사, 미수금·미지급금 */
+  incuOverview(): Promise<IncuOverview>;
+  incuCreateItem(input: ItemInput): Promise<number>;
+  incuUpdateItem(id: number, input: ItemInput): Promise<void>;
+  incuPrices(itemId: number): Promise<IncuPrice[]>;
+  incuAddPrice(input: PriceInput): Promise<void>;
+  incuPurchases(from?: string, to?: string): Promise<Purchase[]>;
+  incuAddPurchase(input: PurchaseInput): Promise<void>;
+  incuDeletePurchase(id: number): Promise<void>;
+  incuPayments(): Promise<Payment[]>;
+  incuAddPayment(input: PaymentInput): Promise<void>;
+  incuDeletePayment(id: number): Promise<void>;
+  incuIssues(memberId?: number | null, from?: string, to?: string): Promise<Issue[]>;
+  incuAddIssue(input: IssueInput): Promise<void>;
+  incuDeleteIssue(id: number): Promise<void>;
+  incuSetPaidDirect(id: number, paid: boolean): Promise<void>;
+  incuStocktakes(itemId?: number | null): Promise<Stocktake[]>;
+  incuAddStocktake(input: StocktakeInput): Promise<void>;
+  incuDeleteStocktake(id: number): Promise<void>;
+  /** 정산서 내용. 이전 판·취소된 정산도 볼 수 있고 경고 문구가 붙는다. issuerId 를 주면 그 명의로(금액은 같다) */
+  statement(id: number, issuerId?: number): Promise<StatementDoc>;
+  /** 정산서를 저장 폴더에 회원별 파일로 저장(PC 카톡에 끌어다 놓기용). 서버 연결 상태에서만 */
+  saveStatements(ids: number[], format: 'pdf' | 'png' | 'xlsx', issuerId?: number, openFolder?: boolean): Promise<{ folder: string; files: string[]; opened: boolean }>;
+}
+
+class HttpError extends Error {}
+
+async function http<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { 'X-Requested-With': 'hwangso', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401 && !url.startsWith('/api/auth/')) window.dispatchEvent(new Event('hwangso:unauthorized'));
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try { const pd = await res.json(); if (pd?.detail) msg = pd.detail; } catch { /* 본문 없음 */ }
+    throw new HttpError(msg);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** 조회 엑셀 내려받기 주소(서버 연결 상태에서 <a href>) */
+export const reportXlsxUrl = {
+  detail: (memberId: number, from: string, to: string) => '/api/reports/member-detail.xlsx' + q({ memberId, from, to }),
+  yearly: (year: number, includeNh: boolean) => '/api/reports/yearly.xlsx' + q({ year, includeNh }),
+  byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
+};
+
+/** 장부 엑셀 내려받기 주소 */
+export const ledgerXlsxUrl = {
+  entries: (from: string, to: string, direction?: string, category?: string) => '/api/ledger/entries.xlsx' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}) }),
+  summary: (date: string) => '/api/ledger/summary.xlsx' + q({ date }),
+};
+
+/** 분석 엑셀 내려받기 주소 */
+export const analysisXlsxUrl = {
+  markets: (from: string, to: string) => '/api/analysis/markets.xlsx' + q({ from, to }),
+  incu: (from: string, to: string, lag?: number, tolerance?: number) => '/api/analysis/incu.xlsx' + q({ from, to, ...(lag != null ? { lag } : {}), ...(tolerance != null ? { tolerance } : {}) }),
+  gradeRatio: (span: Span, date: string, byAmount: boolean, withRank: boolean) => '/api/analysis/grade-ratio.xlsx' + q({ span, date, byAmount, withRank }),
+};
+
+/** 정산서 한 건 내려받기 주소 */
+export const statementFileUrl = (id: number, format: 'pdf' | 'png' | 'xlsx', issuerId?: number) =>
+  `/api/statements/${id}/${format}` + (issuerId ? `?issuerId=${issuerId}` : '');
+/** 여러 건 내려받기 주소: 'pdf' 는 한 PDF(장마다 한 쪽), 그 외는 회원별 파일 ZIP */
+export const statementsUrl = (ids: number[], kind: 'pdf' | 'png-zip' | 'pdf-zip' | 'xlsx-zip', issuerId?: number) => {
+  const tail = `ids=${ids.join(',')}` + (issuerId ? `&issuerId=${issuerId}` : '');
+  return kind === 'pdf' ? `/api/statements/all.pdf?${tail}` : `/api/statements/all.zip?format=${kind.replace('-zip', '')}&${tail}`;
+};
+
+const q = (o: Record<string, string | number | boolean>) =>
+  '?' + Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
+
+export const serverApi: Api = {
+  demo: false,
+  outlets: () => http('GET', '/api/outlets'),
+  members: (all = false) => http('GET', '/api/members' + q({ includeWithdrawn: all })),
+  nextMember: () => http('GET', '/api/members/next'),
+  createMember: m => http('POST', '/api/members', m),
+  updateMember: (id, m) => http('PUT', `/api/members/${id}`, m),
+  withdrawCheck: (id, at) => http('GET', `/api/members/${id}/withdraw-check` + q({ at })),
+  withdrawMember: (id, req) => http('POST', `/api/members/${id}/withdraw`, req),
+  rejoinMember: (id, req) => http('POST', `/api/members/${id}/rejoin`, req),
+  memberHistory: id => http('GET', `/api/members/${id}/history`),
+  markets: () => http('GET', '/api/markets'),
+  adminOutlets: () => http('GET', '/api/master/outlets'),
+  createOutlet: i => http('POST', '/api/master/outlets', i),
+  updateOutlet: (id, i) => http('PUT', `/api/master/outlets/${id}`, i),
+  moveOutlet: (id, dir) => http('POST', `/api/master/outlets/${id}/move` + q({ dir })),
+  rateTypes: () => http('GET', '/api/master/rate-types'),
+  rates: () => http('GET', '/api/master/rates'),
+  createRate: i => http('POST', '/api/master/rates', i),
+  updateRate: (id, i) => http('PUT', `/api/master/rates/${id}`, i),
+  deleteRate: id => http('DELETE', `/api/master/rates/${id}`),
+  settings: () => http('GET', '/api/master/settings'),
+  saveSettings: s => http('PUT', '/api/master/settings', s),
+  receiptCheck: () => http('GET', '/api/master/receipt-check'),
+  saveReceiptCheck: r => http('PUT', '/api/master/receipt-check', r),
+  createMarket: i => http('POST', '/api/markets', i),
+  updateMarket: (id, i) => http('PUT', `/api/markets/${id}`, i),
+  issuers: () => http('GET', '/api/issuers'),
+  createIssuer: i => http('POST', '/api/issuers', i),
+  updateIssuer: (id, i) => http('PUT', `/api/issuers/${id}`, i),
+  grid: (date, seq) => http('GET', '/api/receipts/grid' + q({ date, seq })),
+  saveGrid: (date, seq, rows) => http('PUT', '/api/receipts/grid', { date, seq, rows }),
+  receiptSummary: (from, to) => http('GET', '/api/receipts/summary' + q({ from, to })),
+  weekly: date => http('GET', '/api/prices/weekly' + q({ date })),
+  saveWeekly: (date, prices) => http('PUT', '/api/prices/weekly' + q({ date }), prices),
+  recentWeekly: (date, weeks) => http('GET', '/api/prices/weekly/recent' + q({ date, weeks })),
+  auctions: (from, to) => http('GET', '/api/prices/auctions' + q({ from, to })),
+  addAuctions: async rows => { await http('POST', '/api/prices/auctions', rows); },
+  updateAuction: (id, row) => http('PUT', `/api/prices/auctions/${id}`, row),
+  deleteAuction: id => http('DELETE', `/api/prices/auctions/${id}`),
+  averages: (from, to) => http('GET', '/api/prices/average' + q({ from, to })),
+  pending: () => http('GET', '/api/settlements/pending'),
+  preview: req => http('POST', '/api/settlements/preview', req),
+  confirm: req => http('POST', '/api/settlements/confirm', req),
+  confirmBatch: req => http('POST', '/api/settlements/confirm-batch', req),
+  cancelSettlement: async (id, reason) => { await http('POST', `/api/settlements/${id}/cancel`, { reason }); },
+  settlements: (from, to, o) => http('GET', '/api/settlements' + q({ from, to, includeOld: o?.includeOld ?? false, ...(o?.memberId ? { memberId: o.memberId } : {}) })),
+  transfers: d => http('GET', '/api/settlements/transfers' + q({ date: d })),
+  markAllTransferred: d => http('POST', '/api/settlements/transfers/mark-all' + q({ date: d })),
+  setSent: async (id, on) => { await http(on ? 'POST' : 'DELETE', `/api/settlements/${id}/sent`); },
+  setTransferred: async (id, on) => { await http(on ? 'POST' : 'DELETE', `/api/settlements/${id}/transferred`); },
+  memberDetail: (memberId, from, to) => http('GET', '/api/reports/member-detail' + q({ memberId, from, to })),
+  yearlySales: (year, includeNh) => http('GET', '/api/reports/yearly' + q({ year, includeNh })),
+  salesByOutlet: (from, to) => http('GET', '/api/reports/by-outlet' + q({ from, to })),
+  authStatus: () => http('GET', '/api/auth/status'),
+  authSetup: async password => { await http('POST', '/api/auth/setup', { password }); },
+  authLogin: async password => { await http('POST', '/api/auth/login', { password }); },
+  authLogout: async () => { await http('POST', '/api/auth/logout'); },
+  authChangePassword: async (current, next) => { await http('POST', '/api/auth/password', { current, next }); },
+  backupStatus: () => http('GET', '/api/admin/backup/status'),
+  backupFiles: () => http('GET', '/api/admin/backup/files'),
+  backupRun: () => http('POST', '/api/admin/backup/run'),
+  backupSave: settings => http('PUT', '/api/admin/backup/settings', settings),
+  backupRestore: (name, confirm) => http('POST', '/api/admin/backup/restore', { name, confirm }),
+  backupOpenFolder: async () => (await http<{ opened: boolean }>('POST', '/api/admin/backup/open-folder')).opened,
+  auditLog: p => http('GET', '/api/admin/audit' + q({ ...(p.from ? { from: p.from } : {}), ...(p.to ? { to: p.to } : {}), ...(p.entity ? { entity: p.entity } : {}), limit: p.limit ?? 100 })),
+  ledgerEntries: (from, to, direction, category) => http('GET', '/api/ledger/entries' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}) })),
+  ledgerAddEntry: async input => { await http('POST', '/api/ledger/entries', input); },
+  ledgerUpdateEntry: (id, input) => http('PUT', `/api/ledger/entries/${id}`, input),
+  ledgerDeleteEntry: id => http('DELETE', `/api/ledger/entries/${id}`),
+  ledgerWorkers: () => http('GET', '/api/ledger/workers'),
+  ledgerAddWorker: async input => { await http('POST', '/api/ledger/workers', input); },
+  ledgerUpdateWorker: (id, input) => http('PUT', `/api/ledger/workers/${id}`, input),
+  ledgerWages: month => http('GET', '/api/ledger/wages' + q({ month })),
+  ledgerPayWage: async (month, workerId, amount, paidAt) => { await http('POST', '/api/ledger/wages', { month, workerId, amount: amount ?? null, paidAt: paidAt ?? null }); },
+  ledgerCancelWage: id => http('DELETE', `/api/ledger/wages/${id}`),
+  ledgerTransport: month => http('GET', '/api/ledger/transport' + q({ month })),
+  ledgerPayTransport: async (month, transporter, paidAt) => { await http('POST', '/api/ledger/transport', { month, transporter, paidAt: paidAt ?? null }); },
+  ledgerCancelTransport: id => http('DELETE', `/api/ledger/transport/${id}`),
+  ledgerSummary: date => http('GET', '/api/ledger/summary' + q({ date })),
+  analysisMarkets: (from, to) => http('GET', '/api/analysis/markets' + q({ from, to })),
+  analysisIncu: (from, to, lag, tolerance) => http('GET', '/api/analysis/incu' + q({ from, to, ...(lag != null ? { lag } : {}), ...(tolerance != null ? { tolerance } : {}) })),
+  analysisGradeRatio: (span, date) => http('GET', '/api/analysis/grade-ratio' + q({ span, date })),
+  incuOverview: () => http('GET', '/api/incu/overview'),
+  incuCreateItem: async input => (await http<{ id: number }>('POST', '/api/incu/items', input)).id,
+  incuUpdateItem: (id, input) => http('PUT', `/api/incu/items/${id}`, input),
+  incuPrices: itemId => http('GET', `/api/incu/items/${itemId}/prices`),
+  incuAddPrice: async input => { await http('POST', '/api/incu/prices', input); },
+  incuPurchases: (from, to) => http('GET', '/api/incu/purchases' + q({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).replace(/^[?]$/, '')),
+  incuAddPurchase: async input => { await http('POST', '/api/incu/purchases', input); },
+  incuDeletePurchase: id => http('DELETE', `/api/incu/purchases/${id}`),
+  incuPayments: () => http('GET', '/api/incu/payments'),
+  incuAddPayment: async input => { await http('POST', '/api/incu/payments', input); },
+  incuDeletePayment: id => http('DELETE', `/api/incu/payments/${id}`),
+  incuIssues: (memberId, from, to) => http('GET', '/api/incu/issues' + q({ ...(memberId != null ? { memberId } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) }).replace(/^[?]$/, '')),
+  incuAddIssue: async input => { await http('POST', '/api/incu/issues', input); },
+  incuDeleteIssue: id => http('DELETE', `/api/incu/issues/${id}`),
+  incuSetPaidDirect: (id, paid) => http(paid ? 'POST' : 'DELETE', `/api/incu/issues/${id}/paid-direct`),
+  incuStocktakes: itemId => http('GET', '/api/incu/stocktakes' + q(itemId != null ? { itemId } : {}).replace(/^[?]$/, '')),
+  incuAddStocktake: async input => { await http('POST', '/api/incu/stocktakes', input); },
+  incuDeleteStocktake: id => http('DELETE', `/api/incu/stocktakes/${id}`),
+  statement: (id, issuerId) => http('GET', `/api/statements/${id}` + q(issuerId ? { issuerId } : {})),
+  saveStatements: (ids, format, issuerId, openFolder) => http('POST', '/api/statements/save', { ids, format, issuerId: issuerId ?? null, openFolder: !!openFolder }),
+};
+
+// ───────────── 데모 모드: 서버 없이 화면을 확인할 때(브라우저 메모리에만 저장) ─────────────
+
+const OUTLETS: Outlet[] = [
+  ['EMART', '이마트', 'NH_DIRECT', 1, '콘티', '18cm 이상'],
+  ['CP1', '쿠팡1', 'DISTRIBUTOR_SETTLED', 2, '콘티', '16~18cm'],
+  ['CP2', '쿠팡2', 'DISTRIBUTOR_SETTLED', 2, '콘티', '16cm 이하'],
+  ['A_SPECIAL', 'A특', 'MARKET_GRADE', 1, '박스', null],
+  ['SPECIAL', '특', 'MARKET_GRADE', 1, '박스', null],
+  ['SPECIAL1', '1특', 'MARKET_GRADE', 1, '박스', null],
+  ['SPECIAL2', '2특', 'MARKET_GRADE', 1, '박스', null],
+  ['HIGH', '상', 'MARKET_GRADE', 1, '박스', null],
+  ['NORMAL', '보통', 'MARKET_GRADE', 1, '박스', '제일 하품'],
+  ['ETC', '기타', 'MARKET_GRADE', 1, '박스', '특별한 것'],
+].map(([code, name, group, bpu, unit, note], i) => ({
+  id: i + 1, code: code as string, name: name as string, group: group as Outlet['group'],
+  boxesPerUnit: bpu as number, unitLabel: unit as string, sizeNote: note as string | null, sortOrder: (i + 1) * 10, active: true,
+}));
+
+const MEMBERS: Member[] = Array.from({ length: 8 }, (_, i) => ({
+  id: i + 1, memberNo: i + 1, name: `회원${String(i + 1).padStart(2, '0')}`, status: 'ACTIVE',
+  joinedAt: '2025-10-01', entryFeePaid: 500000, transportApplied: i === 2, transporterName: i === 2 ? '운송자A' : null,
+  lastFeeMonth: '2026-10', sortOrder: i + 1, bankName: '농협', bankAccount: '***-****-****',
+}));
+
+const MARKETS: Market[] = ['대구', '서울', '진주', '대전', '부산'].map((name, i) => ({ id: i + 1, name, active: true }));
+
+const weekStart = weekStartTuesday;   // 주간 시세는 화요일에 시작
+
+function demoApi(): Api {
+  type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED' };
+  let seqId = 1;
+  const receipts: Rec[] = [];
+  const weekly = new Map<string, Record<string, number>>();
+  const auctions: Auction[] = [];
+
+  // 예시 데이터: 기존 정산서(입고 10/30) 재현
+  receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN' });
+  weekly.set(weekStart('2026-10-30'), { EMART: 19000, CP1: 15000, CP2: 13500 });
+
+  const toRow = (m: Member, date: string, seq: number): GridRow => {
+    const r = receipts.find(x => x.memberId === m.id && x.date === date && x.seq === seq);
+    // 직전 입고: 이 날짜·회차보다 앞선 것 중 가장 늦은 것, 60일 이내(서버와 같다)
+    const prev = receipts
+      .filter(x => x.memberId === m.id && x.date >= addDays(date, -60) && (x.date < date || (x.date === date && x.seq < seq)))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq)[0];
+    return { memberId: m.id, memberNo: m.memberNo, name: m.name, receiptId: r?.id ?? null, status: r?.status ?? null,
+      packingBoxes: r?.packing ?? 0, qty: r ? { ...r.qty } : {},
+      prevDate: prev?.date ?? null, prevPacking: prev?.packing ?? 0, prevQty: prev ? { ...prev.qty } : {} };
+  };
+
+  // 회원 데모 상태(서버와 같은 규칙: 번호 중복·상태 검사·회비 월·재가입 시 번호 복원)
+  const history = new Map<number, MemberHistory[]>(MEMBERS.map(m => [m.id, [{ status: 'JOINED', changedAt: m.joinedAt }]]));
+  const activeMembers = () => MEMBERS.filter(m => m.status === 'ACTIVE').sort((a, b) => a.sortOrder - b.sortOrder);
+  const ymOf = (date: string, delta = 0) => {
+    const d = new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const findMember = (id: number) => {
+    const m = MEMBERS.find(x => x.id === id);
+    if (!m) throw new Error(`회원을 찾을 수 없습니다: ${id}`);
+    return m;
+  };
+  const checkInput = (m: MemberInput, exceptId: number) => {
+    const err = validateDraft(draftFrom({ ...m, id: exceptId, status: 'ACTIVE' }));
+    if (err) throw new Error(err);
+    const owner = MEMBERS.find(x => x.status === 'ACTIVE' && x.memberNo === m.memberNo && x.id !== exceptId);
+    if (owner) throw new Error(`회원번호 ${m.memberNo}번은 이미 ${owner.name} 님이 쓰고 있습니다`);
+  };
+
+  // 기준정보 데모 상태(서버와 같은 규칙). 단, 바꾼 단가·끝수는 데모의 정산 계산 화면에는 반영되지 않는다.
+  const rateRows: RateRow[] = (
+    [['SORTING', 500, '선별비/박스 (2027년 인상 예정)'], ['PACKING_BOX', 650, '작목반 종이박스 1개'], ['FREIGHT', 700, '화물비/박스 (쿠팡·공판장)'],
+      ['COMMISSION', 0.07, '공판장 수수료율'], ['TRANSPORT', 330, '농가→선별장 운송비/박스'], ['MEMBERSHIP', 30000, '월회비'],
+      ['NH_COMMISSION', 0.1, '이마트 농협 수수료(참고)']] as [string, number, string][]
+  ).map(([type, value, memo], i) => ({ id: i + 1, type, value, effectiveFrom: '2025-10-01', memo }));
+  let checkState: CheckRules = { ...DEFAULT_CHECK };
+  let settingsState: MasterSettings = { commissionRounding: 'TEN_HALF_UP', avgPriceRounding: 'TEN_DOWN', avgPriceWindowDays: 7 };
+  const issuerRows: Issuer[] = [
+    { id: 1, name: '황소작목반', isDefault: true }, { id: 2, name: '농업회사법인 진주농원', isDefault: false },
+  ];
+  const outletUse = (code: string) => ({
+    inUse: receipts.some(r => (r.qty[code] ?? 0) > 0),
+    openQtyLines: receipts.filter(r => r.status === 'OPEN' && (r.qty[code] ?? 0) > 0).length,
+  });
+  const applyOutletOrder = (ids: number[]) => {
+    const sorted = ids.map(id => OUTLETS.find(o => o.id === id)!);
+    sorted.forEach((o, i) => { o.sortOrder = (i + 1) * 10; });
+    OUTLETS.splice(0, OUTLETS.length, ...sorted);
+  };
+  const checkOutlet = (i: OutletInput, exceptId: number) => {
+    const err = validateOutletDraft({ name: i.name, group: i.group, boxesPerUnit: String(i.boxesPerUnit), unitLabel: i.unitLabel, sizeNote: i.sizeNote ?? '', active: i.active });
+    if (err) throw new Error(err);
+    if (OUTLETS.some(o => o.name === i.name.trim() && o.id !== exceptId)) throw new Error(`이미 같은 이름의 출고처가 있습니다: ${i.name.trim()}`);
+  };
+  const rateMeta = (type: string) => {
+    const m = RATE_META.find(x => x.type === type);
+    if (!m) throw new Error(`알 수 없는 단가 종류입니다: ${type}`);
+    return m;
+  };
+  const checkRate = (type: string, value: number, date: string | undefined, exceptId: number) => {
+    const m = rateMeta(type);
+    if (!date) throw new Error('적용 시작일을 입력해 주세요');
+    if (m.kind === 'WON' ? !(Number.isInteger(value) && value >= 0) : !(value >= 0 && value <= 1)) {
+      throw new Error(m.kind === 'WON' ? `${m.label}는 원 단위 정수로 입력해 주세요` : `${m.label}은 0%에서 100% 사이여야 합니다`);
+    }
+    if (rateRows.some(r => r.type === type && r.effectiveFrom === date && r.id !== exceptId)) {
+      throw new Error(`${m.label}: ${date} 부터 적용되는 단가가 이미 있습니다. 그 줄을 수정해 주세요.`);
+    }
+  };
+  const isEarliestRate = (r: RateRow) => rateRows.filter(x => x.type === r.type).every(x => x.effectiveFrom >= r.effectiveFrom);
+  const earliestDataDate = () => [localToday(), ...receipts.map(r => r.date)].sort()[0];
+  /** 서버 PriceService.checkTargets 와 같다: 검증·금액 채우기 + 사용 중인 공판장·공판장 등급인지 */
+  const checkAuction = (a: Auction) => {
+    const c = normalizeAuction(a);
+    const mk = MARKETS.find(m => m.id === c.marketId);
+    if (!mk) throw new Error('공판장을 찾을 수 없습니다');
+    if (!mk.active) throw new Error(`'${mk.name}'은(는) 사용 안 함으로 되어 있는 공판장입니다. 기준정보에서 다시 사용으로 바꿔 주세요.`);
+    const o = OUTLETS.find(x => x.code === c.outletCode);
+    if (!o) throw new Error(`알 수 없는 등급: ${c.outletCode}`);
+    if (o.group !== 'MARKET_GRADE') throw new Error(`${o.name}은(는) 공판장 등급이 아니라서 공판 결과를 입력할 수 없습니다`);
+    if (!o.active) throw new Error(`'${o.name}'은(는) 사용 안 함으로 되어 있는 등급입니다`);
+    return c;
+  };
+  const cleanName = (s: string | undefined, label: string, max: number) => {
+    const t = (s ?? '').trim();
+    if (!t) throw new Error(`${label}을(를) 입력해 주세요`);
+    if (t.length > max) throw new Error(`${label}은(는) ${max}자 이하로 입력해 주세요`);
+    return t;
+  };
+
+  const ledger = new LedgerStore(
+    id => MEMBERS.find(m => m.id === id)?.name ?? null, localToday,
+    () => settlements.filter(x => x.status === 'CONFIRMED').flatMap(x => {
+      const m = MEMBERS.find(y => y.id === x.memberId), r = receipts.find(y => y.id === x.receiptId), d = x.doc.deductions.find(y => y.label === '운송비');
+      return m && r && d ? [{ receiptDate: r.date, transporter: m.transporterName ?? null, boxes: d.qty ?? 0, amount: d.amount ?? 0, settlementId: x.id }] : [];
+    }),
+  );   // 간단 장부(F10) 데모 저장소
+  const incu = new IncuStore(() => MEMBERS, localToday);   // 인큐 자재(F8) 데모 저장소
+
+  // ───── 정산 데모 상태(서버 SettlementService 와 같은 규칙) ─────
+  type DSettle = {
+    id: number; receiptId: number; memberId: number; settleDate: string; revision: number;
+    status: 'CONFIRMED' | 'SUPERSEDED' | 'CANCELLED'; payout: number; paidBefore: number; reason: string | null;
+    sent: boolean; transferred: boolean; prevFeeMonth: string | null; issuerId: number | null; doc: StatementDoc;
+  };
+  type DCarry = { id: number; memberId: number; amount: number; fromId: number; appliedId: number | null };
+  const settlements: DSettle[] = [];
+  const carries: DCarry[] = [];
+  let settleSeq = 1, carrySeq = 1;
+  const latestOfReceipt = (rid: number) => settlements.filter(s => s.receiptId === rid).sort((a, b) => b.id - a.id)[0];
+  const laterConfirmed = (s: DSettle) => settlements.find(x => x.memberId === s.memberId && x.status === 'CONFIRMED' && x.id > s.id);
+  const blockedText = (laterId: number) =>
+    `이 회원의 더 나중 정산(번호 ${laterId})이 있어 바꿀 수 없습니다. 회비 공제 월·이월·인큐 공제가 그 정산으로 이어졌기 때문입니다. 나중 정산부터 '정산 취소'로 풀고 차례로 다시 정산해 주세요.`;
+
+  /** 정산의 효과(이월 차감·회비 월)를 되돌린다. 그 회원의 가장 최근 정산에만 쓴다. */
+  const revertDemo = (s: DSettle) => {
+    carries.forEach(c => { if (c.appliedId === s.id) c.appliedId = null; });
+    for (let i = carries.length - 1; i >= 0; i--) if (carries[i].fromId === s.id && carries[i].appliedId === null) carries.splice(i, 1);
+    incu.release(s.id);   // 인큐 공제로 묶였던 출고를 다시 미수로
+    const m = MEMBERS.find(x => x.id === s.memberId);
+    if (m) m.lastFeeMonth = s.prevFeeMonth;
+  };
+
+  /** 서버 SettlementService.build 와 같은 계산. revert 가 있으면 그 정산의 효과를 되돌린 상태로 계산한다(재정산 미리보기). */
+  const computePreview = (req: PreviewRequest, revert?: DSettle): Preview => {
+    const r = receipts.find(x => x.id === req.receiptId);
+    if (!r) throw new Error(`입고를 찾을 수 없습니다: ${req.receiptId}`);
+    const m = MEMBERS.find(x => x.id === r.memberId)!;
+    const settleDate = checkSettleDate(req.settleDate, r.date, localToday());
+    const rOutlets = Object.fromEntries(OUTLETS.filter(o => r.qty[o.code]).map(o => [o.code, o]));
+    checkOverrides(req.priceOverrides, rOutlets);
+    checkExclusions(req.commissionExcludedCodes, rOutlets);
+    const manual = checkManual(req.manualDeductions);
+
+    const wk = weekly.get(weekStart(r.date)) ?? {};
+    const to = addDays(r.date, settingsState.avgPriceWindowDays);   // 기준정보의 평균 시세 기간(서버와 같음)
+    const warnings: string[] = [];
+    const appliedPrices: Record<string, number> = {};
+    const priceSource: Record<string, string> = {};
+    const lines = OUTLETS.filter(o => r.qty[o.code]).map(o => {
+      let price: number | undefined; let src: string;
+      if (req.priceOverrides?.[o.code] != null) { price = req.priceOverrides[o.code]; src = '직접 입력'; }
+      else if (o.group === 'MARKET_GRADE') {
+        const list = auctions.filter(a => a.outletCode === o.code && a.saleDate >= r.date && a.saleDate <= to);
+        price = list.length ? averagePrice(list, roundingRuleOf(settingsState.avgPriceRounding)) : undefined; src = '공판장 평균';
+      } else { price = wk[o.code]; src = '주간 시세'; }
+      if (price == null) { warnings.push(`${o.name} 시세가 없습니다. 시세를 입력하거나 직접 입력해 주세요.`); price = 0; src = '없음'; }
+      appliedPrices[o.code] = price; priceSource[o.code] = src;
+      return { code: o.code, name: o.name, group: o.group, inputQty: r.qty[o.code], boxesPerUnit: o.boxesPerUnit,
+        unitPrice: price, commissionExcluded: req.commissionExcludedCodes?.includes(o.code) ?? false };
+    });
+    const extras: ExtraDeduction[] = [];
+    if (req.chargeFee) {
+      const feeLast = revert ? revert.prevFeeMonth : m.lastFeeMonth;
+      const settleMonth = settleDate.slice(0, 7);
+      const [ly, lm] = (feeLast ?? '2026-10').split('-').map(Number);
+      const [sy, sm] = settleMonth.split('-').map(Number);
+      const months = (sy - ly) * 12 + (sm - lm);
+      if (months > 0) extras.push({ type: 'MEMBERSHIP_FEE', memo: months === 1 ? `${sm}월 회비` : `${((lm % 12) + 1)}~${sm}월 회비 ${months}개월`, amount: months * 30000 });
+    }
+    // 전회 이월: 아직 차감하지 않은 것(재정산이면 이 정산이 차감했던 것은 포함, 이 정산이 만든 것은 제외)
+    const carryAmount = carries
+      .filter(c => c.memberId === m.id && (c.appliedId === null ? !(revert && c.fromId === revert.id) : revert != null && c.appliedId === revert.id))
+      .reduce((s, c) => s + c.amount, 0);
+    if (carryAmount > 0) extras.push({ type: 'CARRY_OVER', memo: '전회 마이너스 이월', amount: carryAmount });
+    if (req.includeIncu) {
+      const open = incu.deductible(m.id, revert?.id);
+      if (open.length) {
+        const all = incu.listItems();
+        extras.push({ type: 'INCU', memo: '인큐 ' + open.map(i => IncuStore.memo(i, all)).join(', '), amount: open.reduce((t, i) => t + i.amount, 0) });
+      }
+    }
+    extras.push(...manual);
+    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied, extras });
+
+    const prev = latestOfReceipt(r.id);
+    const prevConfirmed = prev?.status === 'CONFIRMED' ? prev : undefined;
+    const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
+    return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
+      settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings,
+      previous: prevConfirmed ? {
+        settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
+        transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
+        canResettle: !later, blockedReason: later ? blockedText(later.id) : null,
+      } : null };
+  };
+
+  /** 미리보기: 재정산이면 확정할 때와 같은 금액이 보이도록 이전 판의 효과를 되돌린 상태로 계산한다(저장은 하지 않는다) */
+  const previewDemo = (req: PreviewRequest): Preview => {
+    const latest = latestOfReceipt(req.receiptId);
+    const confirmed = latest?.status === 'CONFIRMED' ? latest : undefined;
+    return computePreview(req, confirmed && !laterConfirmed(confirmed) ? confirmed : undefined);
+  };
+
+  const confirmDemo = (req: PreviewRequest): number => {
+    const first = previewDemo(req);   // 검증과 경고(시세 없음)
+    if (first.warnings.length) throw new Error(first.warnings.join(' '));
+    const reason = cleanReason(req.reason);
+    if ((req.commissionExcludedCodes ?? []).length > 0 && !reason) throw new Error('수수료를 제외하려면 사유를 입력해 주세요');
+    if (req.issuerId != null && !issuerRows.some(i => i.id === req.issuerId)) throw new Error(`발행 명의를 찾을 수 없습니다: ${req.issuerId}`);
+    const r = receipts.find(x => x.id === req.receiptId)!;
+    const m = MEMBERS.find(x => x.id === r.memberId)!;
+    const latest = latestOfReceipt(r.id);
+    const confirmed = latest?.status === 'CONFIRMED' ? latest : undefined;
+    let prevFeeMonth = m.lastFeeMonth ?? null;
+    if (confirmed) {
+      if (!reason) throw new Error('재정산은 사유를 입력해야 합니다');
+      const later = laterConfirmed(confirmed);
+      if (later) throw new Error(blockedText(later.id));
+      confirmed.status = 'SUPERSEDED';
+      revertDemo(confirmed);
+      prevFeeMonth = confirmed.prevFeeMonth;
+    }
+    const p = computePreview(req);   // 되돌린 상태에서 다시 계산
+    const paidBefore = latest ? paidSoFar(latest.transferred, latest.payout, latest.paidBefore) : 0;
+    const s: DSettle = {
+      id: settleSeq++, receiptId: r.id, memberId: m.id, settleDate: p.settleDate, revision: (latest?.revision ?? 0) + 1, status: 'CONFIRMED',
+      payout: p.result.payout, paidBefore, reason, sent: false, transferred: false, prevFeeMonth, issuerId: req.issuerId ?? null,
+      doc: docFromPreview(p, OUTLETS, issuerNameOf(req.issuerId ?? null)),
+    };
+    settlements.push(s);
+    if (req.includeIncu) incu.link(incu.deductible(m.id).map(i => i.id), s.id);   // 이번 정산이 차감한 인큐 출고
+    carries.filter(c => c.memberId === m.id && c.appliedId === null).forEach(c => { c.appliedId = s.id; });   // 이번 정산이 차감
+    if (p.result.carryOverToNext > 0) carries.push({ id: carrySeq++, memberId: m.id, amount: p.result.carryOverToNext, fromId: s.id, appliedId: null });
+    const overpaid = transferInfo(s.payout, paidBefore).overpaid;   // 과지급은 다음 정산에서 자동 차감
+    if (overpaid > 0) carries.push({ id: carrySeq++, memberId: m.id, amount: overpaid, fromId: s.id, appliedId: null });
+    if (req.chargeFee && p.result.deductions.some(d => d.type === 'MEMBERSHIP_FEE')) m.lastFeeMonth = p.settleDate.slice(0, 7);
+    r.status = 'SETTLED';
+    return s.id;
+  };
+
+  const issuerNameOf = (id: number | null) =>
+    (issuerRows.find(i => i.id === id) ?? issuerRows.find(i => i.isDefault) ?? issuerRows[0])?.name ?? '';
+
+  /** 조회용: 확정된 정산을 집계의 재료로(서버가 DB 의 정산 스냅샷을 합치는 것과 같다) */
+  const demoFacts = (): SettleFact[] => settlements.filter(s => s.status === 'CONFIRMED').map(s => {
+    const m = MEMBERS.find(x => x.id === s.memberId)!, r = receipts.find(x => x.id === s.receiptId)!;
+    return {
+      id: s.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, memberSort: m.sortOrder, receiptDate: r.date, seq: r.seq,
+      settleDate: s.settleDate, revision: s.revision, totalBoxes: s.doc.totalBoxes, salesAmount: s.doc.salesAmount,
+      deductionTotal: s.doc.deductionTotal, payout: s.payout, sortingFee: s.doc.deductions.find(d => d.label === '선별비')?.amount ?? 0,
+      lines: s.doc.outlets.filter(o => o.boxes != null).map((o, i) => ({
+        name: o.name, group: OUTLETS.find(x => x.name === o.name)?.group ?? 'DISTRIBUTOR_SETTLED',
+        boxes: o.boxes!, price: o.price ?? 0, amount: o.amount ?? o.boxes! * (o.price ?? 0), sort: i,
+      })),
+    };
+  });
+
+  const confirmedOrThrow = (id: number): DSettle => {
+    const s = settlements.find(x => x.id === id);
+    if (!s) throw new Error(`정산을 찾을 수 없습니다: ${id}`);
+    if (s.status !== 'CONFIRMED') throw new Error('이미 취소되었거나 새 정산판으로 대체된 정산입니다');
+    return s;
+  };
+
+  const api: Api = {
+    demo: true,
+    outlets: async () => OUTLETS.filter(o => o.active).map(o => ({ ...o })),
+    members: async (all = false) => MEMBERS.filter(m => all || m.status === 'ACTIVE').map(m => ({ ...m }))
+      .sort((a, b) => a.sortOrder - b.sortOrder),
+    nextMember: async () => ({
+      memberNo: Math.max(0, ...MEMBERS.map(m => m.memberNo)) + 1,
+      sortOrder: Math.max(0, ...MEMBERS.map(m => m.sortOrder)) + 1,
+    }),
+    createMember: async m => {
+      checkInput(m, 0);
+      const id = Math.max(0, ...MEMBERS.map(x => x.id)) + 1;
+      MEMBERS.push({ ...m, id, status: 'ACTIVE', withdrawnAt: null, sortOrder: m.sortOrder || id });
+      history.set(id, [{ status: 'JOINED', changedAt: m.joinedAt }]);
+      return { id };
+    },
+    updateMember: async (id, m) => {
+      const cur = findMember(id);
+      if (cur.status === 'ACTIVE') checkInput(m, id);
+      Object.assign(cur, m);
+    },
+    withdrawCheck: async (id, at) => {
+      const m = findMember(id);
+      const [ly, lm] = (m.lastFeeMonth ?? ymOf(m.joinedAt, -1)).split('-').map(Number);
+      const [ay, am] = at.slice(0, 7).split('-').map(Number);
+      const months = Math.max(0, (ay - ly) * 12 + (am - lm));
+      return {
+        unpaidIncu: incu.unpaidFor(id), pendingCarryOver: 0, unpaidFeeMonths: months, unpaidFeeAmount: months * 30000,
+        openReceipts: receipts.filter(r => r.memberId === id && r.status === 'OPEN').length,
+      };
+    },
+    withdrawMember: async (id, req) => {
+      const m = findMember(id);
+      if (m.status !== 'ACTIVE') throw new Error('이미 탈퇴한 회원입니다');
+      if (req.at < m.joinedAt) throw new Error('탈퇴일이 가입일보다 앞섭니다');
+      const c = await api.withdrawCheck(id, req.at);
+      if (!req.force && (c.unpaidIncu || c.pendingCarryOver || c.openReceipts || c.unpaidFeeMonths)) {
+        throw new Error('정리되지 않은 항목이 있습니다. 확인 후 다시 시도해 주세요');
+      }
+      m.status = 'WITHDRAWN'; m.withdrawnAt = req.at;
+      history.get(id)?.push({ status: 'WITHDRAWN', changedAt: req.at, reason: req.reason });
+    },
+    rejoinMember: async (id, req) => {
+      const m = findMember(id);
+      if (m.status !== 'WITHDRAWN') throw new Error('탈퇴한 회원만 재가입할 수 있습니다');
+      if (m.withdrawnAt && req.at < m.withdrawnAt) throw new Error('재가입일이 탈퇴일보다 앞섭니다');
+      const owner = MEMBERS.find(x => x.status === 'ACTIVE' && x.memberNo === m.memberNo && x.id !== id);
+      if (owner) throw new Error(`예전 회원번호 ${m.memberNo}번을 지금 ${owner.name} 님이 쓰고 있어 재가입할 수 없습니다. 번호를 정리한 뒤 다시 시도해 주세요`);
+      m.status = 'ACTIVE'; m.withdrawnAt = null;
+      const start = ymOf(req.at, -1);
+      if (!m.lastFeeMonth || m.lastFeeMonth < start) m.lastFeeMonth = start;
+      history.get(id)?.push({ status: 'REJOINED', changedAt: req.at, reason: req.reason });
+    },
+    memberHistory: async id => [...(history.get(id) ?? [])],
+    markets: async () => MARKETS.map(m => ({ ...m })),
+    adminOutlets: async () => OUTLETS.map(o => ({ ...o, ...outletUse(o.code) })),
+    createOutlet: async i => {
+      checkOutlet(i, 0);
+      const id = Math.max(0, ...OUTLETS.map(o => o.id)) + 1;
+      OUTLETS.push({
+        id, code: `OUT${id}`, name: i.name.trim(), group: i.group, boxesPerUnit: i.boxesPerUnit, unitLabel: i.unitLabel.trim(),
+        sizeNote: i.sizeNote?.trim() || null, sortOrder: Math.max(0, ...OUTLETS.map(o => o.sortOrder)) + 1, active: i.active,
+      });
+      applyOutletOrder(orderIds(OUTLETS));
+      return { id };
+    },
+    updateOutlet: async (id, i) => {
+      const o = OUTLETS.find(x => x.id === id);
+      if (!o) throw new Error(`출고처를 찾을 수 없습니다: ${id}`);
+      checkOutlet(i, id);
+      const use = outletUse(o.code);
+      if ((i.group !== o.group || i.boxesPerUnit !== o.boxesPerUnit) && use.inUse) {
+        throw new Error(`'${o.name}'은(는) 이미 입고 자료가 있어 정산 방식(그룹)과 환산 박스 수를 바꿀 수 없습니다. 과거 정산이 달라지기 때문입니다. 새 출고처를 추가하고 이 출고처는 '사용 안 함'으로 바꿔 주세요.`);
+      }
+      if (o.active && !i.active && use.openQtyLines > 0) {
+        throw new Error(`'${o.name}' 수량이 들어 있는 미정산 입고가 ${use.openQtyLines}건 있습니다. 먼저 정산한 뒤 '사용 안 함'으로 바꿔 주세요.`);
+      }
+      const zoneChanged = (i.group === 'MARKET_GRADE') !== (o.group === 'MARKET_GRADE');
+      Object.assign(o, {
+        name: i.name.trim(), group: i.group, boxesPerUnit: i.boxesPerUnit, unitLabel: i.unitLabel.trim(),
+        sizeNote: i.sizeNote?.trim() || null, active: i.active,
+        sortOrder: zoneChanged ? Math.max(0, ...OUTLETS.map(x => x.sortOrder)) + 1 : o.sortOrder,
+      });
+      applyOutletOrder(orderIds(OUTLETS));
+    },
+    moveOutlet: async (id, dir) => { applyOutletOrder(moveIds(OUTLETS, id, dir === 'up')); },
+    rateTypes: async () => RATE_META,
+    rates: async () => rateRows.map(r => ({ ...r })).sort((a, b) => a.type.localeCompare(b.type) || a.effectiveFrom.localeCompare(b.effectiveFrom)),
+    createRate: async i => {
+      checkRate(i.type, i.value, i.effectiveFrom, 0);
+      const id = Math.max(0, ...rateRows.map(r => r.id)) + 1;
+      rateRows.push({ id, type: i.type, value: i.value, effectiveFrom: i.effectiveFrom, memo: i.memo?.trim() || null });
+      return { id };
+    },
+    updateRate: async (id, i) => {
+      const r = rateRows.find(x => x.id === id);
+      if (!r) throw new Error(`단가를 찾을 수 없습니다: ${id}`);
+      checkRate(r.type, i.value, i.effectiveFrom, id);
+      if (isEarliestRate(r) && i.effectiveFrom > r.effectiveFrom && i.effectiveFrom > earliestDataDate()) {
+        throw new Error(`가장 처음 단가의 적용 시작일은 ${earliestDataDate()} 이후로 늦출 수 없습니다. 그 날짜의 입고·정산에 단가가 없어지기 때문입니다. 새 적용일로 단가를 추가해 주세요.`);
+      }
+      Object.assign(r, { value: i.value, effectiveFrom: i.effectiveFrom, memo: i.memo?.trim() || null });
+    },
+    deleteRate: async id => {
+      const r = rateRows.find(x => x.id === id);
+      if (!r) throw new Error(`단가를 찾을 수 없습니다: ${id}`);
+      if (isEarliestRate(r)) throw new Error('가장 처음 단가는 지울 수 없습니다. 값만 수정해 주세요. 지우면 그 이전 날짜의 정산에 단가가 없어집니다.');
+      rateRows.splice(rateRows.indexOf(r), 1);
+    },
+    settings: async () => ({ ...settingsState }),
+    saveSettings: async s => {
+      const ok = (v: string) => ROUNDING_OPTIONS.some(o => o.value === v);
+      if (!ok(s.commissionRounding)) throw new Error('수수료 끝수 처리 방식을 선택해 주세요');
+      if (!ok(s.avgPriceRounding)) throw new Error('공판장 평균 시세 끝수 처리 방식을 선택해 주세요');
+      const err = validateWindowDays(String(s.avgPriceWindowDays));
+      if (err) throw new Error(err);
+      settingsState = { ...s };
+      return { ...settingsState };
+    },
+    receiptCheck: async () => ({ ...checkState }),
+    saveReceiptCheck: async r => {
+      const err = validateCheckRules(r);
+      if (err) throw new Error(err);
+      // 최대값을 낮출 때: 이미 입력된 값이 새 최대값을 넘으면 낮출 수 없다(서버와 같은 규칙)
+      if (r.maxQty < checkState.maxQty) {
+        const largest = Math.max(0, ...receipts.flatMap(x => [x.packing, ...Object.values(x.qty)]));
+        if (largest > r.maxQty) {
+          throw new Error(`이미 입력된 값 중 ${largest.toLocaleString('ko-KR')} 이 있어 한 칸 최대 입력값을 ${r.maxQty.toLocaleString('ko-KR')}(으)로 낮출 수 없습니다. 먼저 그 입고를 고치거나, ${largest.toLocaleString('ko-KR')} 이상으로 정해 주세요.`);
+        }
+      }
+      checkState = { ...r };
+      return { ...checkState };
+    },
+    createMarket: async i => {
+      const name = cleanName(i.name, '공판장 이름', 40);
+      if (MARKETS.some(m => m.name === name)) throw new Error(`이미 같은 이름의 공판장이 있습니다: ${name}`);
+      const id = Math.max(0, ...MARKETS.map(m => m.id)) + 1;
+      MARKETS.push({ id, name, active: i.active ?? true });
+      return { id };
+    },
+    updateMarket: async (id, i) => {
+      const m = MARKETS.find(x => x.id === id);
+      if (!m) throw new Error(`공판장을 찾을 수 없습니다: ${id}`);
+      const name = cleanName(i.name, '공판장 이름', 40);
+      if (MARKETS.some(x => x.name === name && x.id !== id)) throw new Error(`이미 같은 이름의 공판장이 있습니다: ${name}`);
+      m.name = name; m.active = i.active ?? m.active;
+    },
+    issuers: async () => issuerRows.map(x => ({ ...x })),
+    createIssuer: async i => {
+      const name = cleanName(i.name, '발행 명의', 60);
+      if (issuerRows.some(x => x.name === name)) throw new Error(`이미 같은 이름의 발행 명의가 있습니다: ${name}`);
+      const id = Math.max(0, ...issuerRows.map(x => x.id)) + 1;
+      issuerRows.push({ id, name, representative: i.representative?.trim() || null, address: i.address?.trim() || null, phone: i.phone?.trim() || null, isDefault: false });
+      if (i.isDefault) issuerRows.forEach(x => { x.isDefault = x.id === id; });
+      return { id };
+    },
+    updateIssuer: async (id, i) => {
+      const x = issuerRows.find(v => v.id === id);
+      if (!x) throw new Error(`발행 명의를 찾을 수 없습니다: ${id}`);
+      const name = cleanName(i.name, '발행 명의', 60);
+      if (issuerRows.some(v => v.name === name && v.id !== id)) throw new Error(`이미 같은 이름의 발행 명의가 있습니다: ${name}`);
+      const wantDefault = i.isDefault ?? x.isDefault;
+      if (x.isDefault && !wantDefault) throw new Error('기본 발행 명의는 하나가 있어야 합니다. 다른 명의를 기본으로 지정해 주세요.');
+      Object.assign(x, { name, representative: i.representative?.trim() || null, address: i.address?.trim() || null, phone: i.phone?.trim() || null });
+      if (wantDefault && !x.isDefault) issuerRows.forEach(v => { v.isDefault = v.id === id; });
+    },
+    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)) }),
+    // 서버와 같은 규칙: 먼저 전체를 검증(하나라도 틀리면 아무것도 저장 안 함), 요청에 든 출고처만 반영, 정산된 입고는 거부
+    saveGrid: async (date, seq, rows) => {
+      const info = Object.fromEntries(OUTLETS.map(o => [o.code, { name: o.name, active: o.active }]));
+      const names = new Map(activeMembers().map(m => [m.id, `${m.memberNo}번 ${m.name}`]));
+      validateSave({ date, seq, rows }, info, names, checkState.maxQty);
+      for (const row of rows) {
+        const idx = receipts.findIndex(x => x.memberId === row.memberId && x.date === date && x.seq === seq);
+        const cur = idx >= 0 ? receipts[idx] : undefined;
+        if (cur?.status === 'SETTLED') {
+          if (!sameOverRequested(cur.qty, cur.packing, row)) throw new Error(`${names.get(row.memberId)} 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
+          continue;
+        }
+        if (!cur && isEmptyRow(row)) continue;
+        const after: Record<string, number> = { ...(cur?.qty ?? {}) };
+        for (const [code, n] of Object.entries(row.qty ?? {})) { if (n && n > 0) after[code] = n; else delete after[code]; }
+        if (row.packingBoxes === 0 && Object.keys(after).length === 0) { if (cur) receipts.splice(idx, 1); continue; }
+        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; }
+        else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN' });
+      }
+      return api.grid(date, seq);
+    },
+    receiptSummary: async (from, to) => {
+      const groups = new Map<string, Rec[]>();
+      for (const r of receipts.filter(x => x.date >= from && x.date <= to)) {
+        const k = `${r.date}#${r.seq}`;
+        groups.set(k, [...(groups.get(k) ?? []), r]);
+      }
+      return [...groups.values()].map(rs => ({
+        date: rs[0].date, seq: rs[0].seq, members: rs.length, settledMembers: rs.filter(r => r.status === 'SETTLED').length,
+        boxes: rs.reduce((s, r) => s + Object.entries(r.qty).reduce((t, [code, q]) => t + q * (OUTLETS.find(o => o.code === code)?.boxesPerUnit ?? 1), 0), 0),
+      })).sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq);
+    },
+    weekly: async date => ({ weekStart: weekStart(date), prices: { ...(weekly.get(weekStart(date)) ?? {}) } }),
+    saveWeekly: async (date, prices) => {
+      // 서버와 같은 규칙: 모두 맞아야 저장(하나라도 틀리면 아무것도 바꾸지 않는다)
+      for (const [code, v] of Object.entries(prices)) {
+        const o = OUTLETS.find(x => x.code === code);
+        if (!o) throw new Error(`알 수 없는 출고처: ${code}`);
+        if (o.group === 'MARKET_GRADE') throw new Error(`${o.name}은(는) 공판장 등급이라 주간 시세가 아닙니다`);
+        if (v != null && (!Number.isInteger(v) || v < 1 || v > MAX_WEEKLY_PRICE)) {
+          throw new Error(`${o.name} 시세는 1원 이상 ${MAX_WEEKLY_PRICE.toLocaleString('ko-KR')}원 이하로 입력해 주세요`);
+        }
+      }
+      const cur = { ...(weekly.get(weekStart(date)) ?? {}) };
+      for (const [k, v] of Object.entries(prices)) { if (v == null) delete cur[k]; else cur[k] = v; }
+      weekly.set(weekStart(date), cur);
+    },
+    recentWeekly: async (date, weeks) => {
+      const n = Math.max(1, Math.min(26, weeks));
+      const end = weekStart(date);
+      return Array.from({ length: n }, (_, i) => { const ws = addDays(end, -7 * i); return { weekStart: ws, prices: { ...(weekly.get(ws) ?? {}) } }; });
+    },
+    auctions: async (from, to) => auctions.filter(a => a.saleDate >= from && a.saleDate <= to)
+      .sort((a, b) => a.saleDate.localeCompare(b.saleDate) || (a.id ?? 0) - (b.id ?? 0))
+      .map(a => ({ ...a, marketName: MARKETS.find(m => m.id === a.marketId)?.name })),
+    averages: async (from, to) => {
+      const byCode = new Map<string, { boxes: number; amount: number }[]>();
+      for (const a of auctions.filter(x => x.saleDate >= from && x.saleDate <= to)) {
+        byCode.set(a.outletCode, [...(byCode.get(a.outletCode) ?? []), { boxes: a.boxes, amount: a.amount }]);
+      }
+      const out: Record<string, number> = {};
+      byCode.forEach((list, code) => { out[code] = averagePrice(list, roundingRuleOf(settingsState.avgPriceRounding)); });
+      return out;
+    },
+    addAuctions: async rows => {
+      if (!rows.length) throw new Error('저장할 공판 결과가 없습니다');
+      const cleaned = rows.map((r, i) => { try { return checkAuction(r); } catch (e) { throw new Error(`${i + 1}번째 줄: ${(e as Error).message}`); } });
+      let id = Math.max(0, ...auctions.map(a => a.id ?? 0));
+      cleaned.forEach(c => auctions.push({ ...c, id: ++id }));
+    },
+    updateAuction: async (id, row) => {
+      const idx = auctions.findIndex(a => a.id === id);
+      if (idx < 0) throw new Error(`공판 결과를 찾을 수 없습니다: ${id}`);
+      auctions[idx] = { ...checkAuction(row), id };
+    },
+    deleteAuction: async id => {
+      const idx = auctions.findIndex(a => a.id === id);
+      if (idx < 0) throw new Error(`공판 결과를 찾을 수 없습니다: ${id}`);
+      auctions.splice(idx, 1);
+    },
+    pending: async () => receipts.filter(r => r.status === 'OPEN').map(r => {
+      const m = MEMBERS.find(x => x.id === r.memberId)!;
+      return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq,
+        lines: Object.keys(r.qty).length };
+    }),
+    preview: async req => previewDemo(req),
+    confirm: async req => ({ settlementId: confirmDemo(req) }),
+    confirmBatch: async req => {
+      if (!req.receiptIds.length) throw new Error('정산할 입고를 선택해 주세요');
+      if (req.receiptIds.length > 300) throw new Error('한 번에 300건까지 정산할 수 있습니다');
+      const heads = receipts.filter(r => req.receiptIds.includes(r.id))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq || a.id - b.id);
+      const out: BatchResult[] = [];
+      for (const h of heads) {
+        const name = MEMBERS.find(m => m.id === h.memberId)?.name ?? null;
+        try {
+          if (h.status !== 'OPEN') throw new Error('이미 정산된 입고입니다(재정산은 건별로 사유와 함께 진행해 주세요)');
+          const sid = confirmDemo({ receiptId: h.id, settleDate: req.settleDate, chargeFee: req.chargeFee, includeIncu: req.includeIncu,
+            priceOverrides: {}, commissionExcludedCodes: [], manualDeductions: [], issuerId: req.issuerId ?? undefined });
+          out.push({ receiptId: h.id, memberName: name, receiptDate: h.date, ok: true, settlementId: sid, payout: settlements.find(s => s.id === sid)!.payout, error: null });
+        } catch (e) {
+          out.push({ receiptId: h.id, memberName: name, receiptDate: h.date, ok: false, settlementId: null, payout: null, error: (e as Error).message });
+        }
+      }
+      for (const id of req.receiptIds) {
+        if (!heads.some(h => h.id === id)) out.push({ receiptId: id, memberName: null, receiptDate: null, ok: false, settlementId: null, payout: null, error: `입고를 찾을 수 없습니다: ${id}` });
+      }
+      return out;
+    },
+    cancelSettlement: async (id, reasonIn) => {
+      const s = confirmedOrThrow(id);
+      const reason = cleanReason(reasonIn);
+      if (!reason) throw new Error('정산을 취소하려면 사유를 입력해 주세요');
+      const later = laterConfirmed(s);
+      if (later) throw new Error(blockedText(later.id));
+      revertDemo(s);
+      s.status = 'CANCELLED'; s.reason = `취소: ${reason}`.slice(0, 200);
+      const r = receipts.find(x => x.id === s.receiptId);
+      if (r) r.status = 'OPEN';
+    },
+    settlements: async (from, to, o) => {
+      if (!from || !to || to < from) throw new Error('기간을 확인해 주세요');
+      if (addDays(from, 366) < to) throw new Error('조회 기간은 1년 이내로 지정해 주세요');
+      return settlements
+        .filter(s => s.settleDate >= from && s.settleDate <= to && (o?.includeOld || s.status === 'CONFIRMED') && (!o?.memberId || s.memberId === o.memberId))
+        .map(s => {
+          const m = MEMBERS.find(x => x.id === s.memberId)!, r = receipts.find(x => x.id === s.receiptId)!;
+          const t = transferInfo(s.payout, s.paidBefore);
+          return { id: s.id, receiptId: s.receiptId, receiptDate: r.date, seq: r.seq, memberId: m.id, memberNo: m.memberNo, memberName: m.name,
+            settleDate: s.settleDate, revision: s.revision, status: s.status, payout: s.payout, paidBefore: s.paidBefore,
+            transferAmount: t.amount, overpaid: t.overpaid, kind: t.kind, sent: s.sent, transferred: s.transferred, reason: s.reason,
+            issuerName: issuerRows.find(i => i.id === s.issuerId)?.name ?? null,
+            canResettle: s.status === 'CONFIRMED' && !laterConfirmed(s) };
+        })
+        .sort((a, b) => b.settleDate.localeCompare(a.settleDate) || a.memberNo - b.memberNo || b.id - a.id);
+    },
+    transfers: async d => settlements.filter(s => s.settleDate === d && s.status === 'CONFIRMED').map(s => {
+      const m = MEMBERS.find(x => x.id === s.memberId)!;
+      const t = transferInfo(s.payout, s.paidBefore);
+      return { settlementId: s.id, memberNo: m.memberNo, memberName: m.name, bankName: m.bankName ?? null, bankAccount: m.bankAccount ?? null,
+        amount: t.amount, sent: s.sent, transferred: s.transferred, payout: s.payout, paidBefore: s.paidBefore, overpaid: t.overpaid, kind: t.kind,
+        missingAccount: t.amount > 0 && !m.bankAccount };
+    }).sort((a, b) => a.memberNo - b.memberNo),
+    markAllTransferred: async d => {
+      let marked = 0;
+      for (const s of settlements.filter(x => x.settleDate === d && x.status === 'CONFIRMED')) {
+        if (transferInfo(s.payout, s.paidBefore).amount > 0 && !s.transferred) { s.transferred = true; marked++; }
+      }
+      return { marked };
+    },
+    memberDetail: async (memberId, from, to) => {
+      const m = MEMBERS.find(x => x.id === memberId);
+      if (!m) throw new Error(`회원을 찾을 수 없습니다: ${memberId}`);
+      return detailFrom(demoFacts(), m.id, m.memberNo, m.name, from, to);
+    },
+    yearlySales: async (year, includeNh) => yearlyFrom(demoFacts(), year, includeNh),
+    salesByOutlet: async (from, to) => byOutletFrom(demoFacts(), from, to),
+    authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
+    authSetup: async () => { /* 데모 모드는 로그인이 없다 */ },
+    authLogin: async () => { /* 데모 모드는 로그인이 없다 */ },
+    authLogout: async () => { /* 데모 모드는 로그인이 없다 */ },
+    authChangePassword: async () => { throw new Error('데모 모드에서는 비밀번호를 쓰지 않습니다'); },
+    backupStatus: async () => { throw new Error('데모 모드에서는 백업·복구를 쓸 수 없습니다'); },
+    backupFiles: async () => [],
+    backupRun: async () => { throw new Error('데모 모드에서는 백업·복구를 쓸 수 없습니다'); },
+    backupSave: async () => { throw new Error('데모 모드에서는 백업·복구를 쓸 수 없습니다'); },
+    backupRestore: async () => { throw new Error('데모 모드에서는 백업·복구를 쓸 수 없습니다'); },
+    backupOpenFolder: async () => false,
+    auditLog: async () => ({ rows: [], more: false, entities: [] }),
+    ledgerEntries: async (from, to, direction, category) => ledger.listEntries(from, to, direction, category),
+    ledgerAddEntry: async input => { ledger.addEntry(input); },
+    ledgerUpdateEntry: async (id, input) => ledger.updateEntry(id, input),
+    ledgerDeleteEntry: async id => ledger.deleteEntry(id),
+    ledgerWorkers: async () => ledger.listWorkers(),
+    ledgerAddWorker: async input => { ledger.addWorker(input); },
+    ledgerUpdateWorker: async (id, input) => ledger.updateWorker(id, input),
+    ledgerWages: async month => ledger.wageMonth(month),
+    ledgerPayWage: async (month, workerId, amount, paidAt) => { ledger.payWage({ month, workerId, amount, paidAt }); },
+    ledgerCancelWage: async id => ledger.cancelWage(id),
+    ledgerTransport: async month => ledger.transportMonth(month),
+    ledgerPayTransport: async (month, transporter, paidAt) => { ledger.payTransport({ month, transporter, paidAt }); },
+    ledgerCancelTransport: async id => ledger.cancelTransport(id),
+    ledgerSummary: async date => ledger.summary(date),
+    analysisMarkets: async (from, to) => marketsFrom(auctions.map(a => {
+      const o = OUTLETS.find(x => x.code === a.outletCode);
+      return { marketId: a.marketId, market: MARKETS.find(m => m.id === a.marketId)?.name ?? '', grade: o?.name ?? a.outletCode, gradeSort: o?.sortOrder ?? 0,
+        saleDate: a.saleDate, boxes: a.boxes, amount: a.amount };
+    }), from, to),
+    analysisIncu: async (from, to, lag, tolerance) => {
+      const items = incu.listItems();
+      return incuCompareFrom(MEMBERS, incu.listIssues().map(i => ({ memberId: i.memberId, issueDate: i.issueDate, units: i.qty, expectedPerUnit: items.find(x => x.id === i.itemId)?.expectedBoxes ?? 0 })),
+        receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0) })),
+        from, to, lag ?? 10, tolerance ?? 0.1);
+    },
+    analysisGradeRatio: async (span, date) => gradeRatioFrom(demoFacts(), OUTLETS, span, date, 7),
+    incuOverview: async () => incu.overview(),
+    incuCreateItem: async input => incu.createItem(input),
+    incuUpdateItem: async (id, input) => incu.updateItem(id, input),
+    incuPrices: async itemId => incu.listPrices(itemId),
+    incuAddPrice: async input => { incu.addPrice(input); },
+    incuPurchases: async (from, to) => incu.listPurchases(from, to),
+    incuAddPurchase: async input => { incu.addPurchase(input); },
+    incuDeletePurchase: async id => incu.deletePurchase(id),
+    incuPayments: async () => incu.listPayments(),
+    incuAddPayment: async input => { incu.addPayment(input); },
+    incuDeletePayment: async id => incu.deletePayment(id),
+    incuIssues: async (memberId, from, to) => incu.listIssues(memberId, from, to),
+    incuAddIssue: async input => { incu.addIssue(input); },
+    incuDeleteIssue: async id => incu.deleteIssue(id),
+    incuSetPaidDirect: async (id, paid) => incu.setPaidDirect(id, paid),
+    incuStocktakes: async itemId => incu.listTakes(itemId),
+    incuAddStocktake: async input => { incu.addTake(input); },
+    incuDeleteStocktake: async id => incu.deleteTake(id),
+    statement: async (id, issuerId) => {
+      const s = settlements.find(x => x.id === id);
+      if (!s) throw new Error(`정산을 찾을 수 없습니다: ${id}`);
+      if (issuerId != null && !issuerRows.some(i => i.id === issuerId)) throw new Error(`발행 명의를 찾을 수 없습니다: ${issuerId}`);
+      return { ...s.doc, settlementId: s.id, revision: s.revision, status: s.status, note: statementNote(s.status),
+        issuerName: issuerId != null ? issuerNameOf(issuerId) : s.doc.issuerName };
+    },
+    saveStatements: async () => { throw new Error('데모 모드에서는 파일로 저장할 수 없습니다. 서버에 연결하면 PDF·이미지·엑셀로 저장할 수 있습니다.'); },
+    setSent: async (id, on) => { confirmedOrThrow(id).sent = on; },
+    setTransferred: async (id, on) => {
+      const s = confirmedOrThrow(id);
+      if (on && transferInfo(s.payout, s.paidBefore).amount === 0) throw new Error('이체할 금액이 없는 정산입니다');
+      s.transferred = on;
+    },
+  };
+  return api;
+}
+
+/** 서버가 응답하면 서버, 아니면 데모 모드 */
+export async function connectApi(): Promise<Api> {
+  try {
+    const res = await fetch('/api/auth/status', { signal: AbortSignal.timeout(1500) });
+    if (res.ok && (res.headers.get('content-type') ?? '').includes('json')) return serverApi;
+  } catch { /* 서버 없음 */ }
+  return demoApi();
+}

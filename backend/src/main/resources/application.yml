@@ -1,0 +1,22 @@
+server:
+  address: 127.0.0.1          # 이 PC 에서만 접속 (다른 기기 접근 차단)
+  port: 18080
+
+spring:
+  application:
+    name: hwangso-settle
+  datasource:
+    url: jdbc:mariadb://127.0.0.1:3306/hwangso?useUnicode=true&characterEncoding=utf8
+    username: hwangso
+    password: ${HWANGSO_DB_PASSWORD:change-me}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+hwangso:
+  auth:
+    enabled: true         # 로그인 필요(시험 환경에서만 false)
+  backup:
+    auto: true            # 매일 자동 백업(시험 환경에서만 false)
+    dir: D:/hwangso-backup     # 설치 시 변경 (USB·외장 하드·클라우드 동기화 폴더 권장)
+    keep-days: 30

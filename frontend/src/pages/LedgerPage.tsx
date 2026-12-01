@@ -1,0 +1,277 @@
+import { useEffect, useState } from 'react';
+import { ledgerXlsxUrl, type Api } from '../api/client';
+import type { Member } from '../domain/types';
+import { addDays, localToday } from '../domain/date';
+import { won } from '../domain/settlement';
+import { IN_CATEGORIES, OUT_CATEGORIES, type Entry, type EntryList, type Summary, type TransportMonth, type WageMonth, type Worker } from '../domain/ledger';
+
+type Tab = 'entries' | 'wages' | 'transport' | 'summary';
+const TABS: [Tab, string][] = [['entries', '입출금'], ['wages', '선별 인력 월급'], ['transport', '운송비 지급'], ['summary', '연간 요약']];
+const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
+const num = (s: string): number | null => (s.trim() === '' ? null : Number(s));
+
+/** 간단 장부(F10): 법인통장 입출금, 선별 인력 월급(말일 지급), 운송비 월말 지급, 회계연도 항목별 요약 */
+export function LedgerPage({ api }: { api: Api }) {
+  const [tab, setTab] = useState<Tab>('entries');
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const run = async (fn: () => Promise<void>, ok: string): Promise<boolean> => {
+    try { await fn(); setMsg(ok); setError(''); return true; } catch (e) { setError(msgOf(e)); setMsg(''); return false; }
+  };
+  return (
+    <section className="ledger-page">
+      <div className="subnav no-print" role="tablist">
+        {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : undefined} onClick={() => { setTab(k); setMsg(''); setError(''); }}>{label}</button>)}
+      </div>
+      {msg && <p className="ok no-print" role="status">{msg}</p>}
+      {error && <p className="bad" role="alert">{error}</p>}
+      {tab === 'entries' && <EntriesTab api={api} run={run} />}
+      {tab === 'wages' && <WagesTab api={api} run={run} />}
+      {tab === 'transport' && <TransportTab api={api} run={run} />}
+      {tab === 'summary' && <SummaryTab api={api} setError={setError} />}
+    </section>
+  );
+}
+
+type Run = (fn: () => Promise<void>, ok: string) => Promise<boolean>;
+
+function EntriesTab({ api, run }: { api: Api; run: Run }) {
+  const [from, setFrom] = useState(addDays(localToday(), -30));
+  const [to, setTo] = useState(localToday());
+  const [dirFilter, setDirFilter] = useState('');
+  const [list, setList] = useState<EntryList | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const blank = { date: localToday(), direction: 'OUT', category: '', amount: '', memberId: '' as number | '', memo: '', receipt: '' };
+  const [f, setF] = useState(blank);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => { api.members(true).then(setMembers).catch(() => setMembers([])); }, [api]);
+  useEffect(() => {
+    api.ledgerEntries(from, to, dirFilter || undefined).then(l => { setList(l); setLoadError(''); }).catch(e => { setList(null); setLoadError(msgOf(e)); });
+  }, [api, from, to, dirFilter, version]);
+
+  const save = async () => {
+    const input = { entryDate: f.date, direction: f.direction, category: f.category, amount: num(f.amount), memberId: f.memberId === '' ? null : f.memberId, memo: f.memo, receiptFile: f.receipt };
+    const ok = await run(async () => { if (editing == null) await api.ledgerAddEntry(input); else await api.ledgerUpdateEntry(editing, input); }, editing == null ? '기록을 추가했습니다' : '기록을 고쳤습니다');
+    if (ok) { setF({ ...blank, date: f.date, direction: f.direction }); setEditing(null); setVersion(v => v + 1); }
+  };
+  const edit = (e: Entry) => { setEditing(e.id); setF({ date: e.entryDate, direction: e.direction, category: e.category, amount: String(e.amount), memberId: e.memberId ?? '', memo: e.memo ?? '', receipt: e.receiptFile ?? '' }); };
+  const cats = f.direction === 'IN' ? IN_CATEGORIES : OUT_CATEGORIES;
+
+  return (
+    <div>
+      <div className="toolbar no-print">
+        <label>날짜 <input type="date" aria-label="입출금 날짜" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></label>
+        <label>구분 <select aria-label="입출금 구분" value={f.direction} onChange={e => setF({ ...f, direction: e.target.value, category: '' })}><option value="IN">수입</option><option value="OUT">지출</option></select></label>
+        <label>항목 <input aria-label="입출금 항목" list="ledger-cats" value={f.category} onChange={e => setF({ ...f, category: e.target.value })} /></label>
+        <datalist id="ledger-cats">{cats.map(c => <option key={c} value={c} />)}</datalist>
+        <label>금액 <input type="number" aria-label="입출금 금액" min={1} value={f.amount} onChange={e => setF({ ...f, amount: e.target.value })} style={{ width: '8rem' }} /></label>
+        <label>회원 <select aria-label="입출금 회원" value={f.memberId} onChange={e => setF({ ...f, memberId: e.target.value === '' ? '' : Number(e.target.value) })}>
+          <option value="">없음</option>{members.map(m => <option key={m.id} value={m.id}>{m.memberNo}. {m.name}</option>)}</select></label>
+        <label>메모 <input aria-label="입출금 메모" value={f.memo} onChange={e => setF({ ...f, memo: e.target.value })} maxLength={200} /></label>
+        <label>영수증 파일 <input aria-label="입출금 영수증" value={f.receipt} onChange={e => setF({ ...f, receipt: e.target.value })} maxLength={260} placeholder="사진 파일 경로(선택)" /></label>
+        <button className="primary" onClick={() => void save()}>{editing == null ? '기록 추가' : '수정 저장'}</button>
+        {editing != null && <button onClick={() => { setEditing(null); setF(blank); }}>수정 취소</button>}
+      </div>
+      <p className="hint no-print">월급·운송비는 각 화면에서 지급하면 여기에도 자동으로 지출로 기록됩니다(고치거나 지울 수 없고, 지급을 취소하면 함께 사라집니다).</p>
+      <div className="toolbar no-print">
+        <label>조회 <input type="date" aria-label="장부 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="장부 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>
+        <label>구분 <select aria-label="장부 구분 필터" value={dirFilter} onChange={e => setDirFilter(e.target.value)}><option value="">전체</option><option value="IN">수입</option><option value="OUT">지출</option></select></label>
+        <button onClick={() => window.print()}>인쇄</button>
+        {!api.demo && <a className="btn" href={ledgerXlsxUrl.entries(from, to, dirFilter || undefined)} download>엑셀 저장</a>}
+      </div>
+      {loadError && <p className="bad" role="alert">{loadError}</p>}
+      {list && (
+        <div className="report">
+          <h2>법인통장 입출금 <small>{list.from} ~ {list.to}</small></h2>
+          <table className="form" aria-label="입출금 내역">
+            <thead><tr><th>날짜</th><th>구분</th><th>항목</th><th>금액</th><th>회원</th><th>메모</th><th>영수증</th><th className="no-print" /></tr></thead>
+            <tbody>
+              {list.rows.map(r => (
+                <tr key={r.id}>
+                  <td>{r.entryDate}</td><td>{r.direction === 'IN' ? '수입' : '지출'}</td><td>{r.category}</td><td className="num">{won(r.amount)}</td><td>{r.memberName}</td><td>{r.memo}</td><td>{r.receiptFile}</td>
+                  <td className="no-print">{r.auto ? <span className="hint">자동 기록</span> : <>
+                    <button aria-label={`기록 ${r.id} 수정`} onClick={() => edit(r)}>수정</button>{' '}
+                    <button aria-label={`기록 ${r.id} 삭제`} onClick={() => { if (window.confirm(`${r.entryDate} ${r.category} ${won(r.amount)}원 기록을 지울까요?`)) void run(async () => { await api.ledgerDeleteEntry(r.id); setVersion(v => v + 1); }, '기록을 지웠습니다'); }}>삭제</button></>}</td>
+                </tr>
+              ))}
+              {!list.rows.length && <tr><td colSpan={8} className="empty">이 기간에 기록이 없습니다</td></tr>}
+              <tr className="sum"><th colSpan={3}>합계</th><td className="num" colSpan={5}>수입 {won(list.totalIn)} · 지출 {won(list.totalOut)} · 차액 {won(list.totalIn - list.totalOut)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WagesTab({ api, run }: { api: Api; run: Run }) {
+  const [month, setMonth] = useState(localToday().slice(0, 7));
+  const [payDate, setPayDate] = useState('');
+  const [wm, setWm] = useState<WageMonth | null>(null);
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [amounts, setAmounts] = useState<Record<number, string>>({});
+  const blank = { name: '', salary: '', active: true };
+  const [draft, setDraft] = useState(blank);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    api.ledgerWages(month).then(w => { setWm(w); setLoadError(''); }).catch(e => { setWm(null); setLoadError(msgOf(e)); });
+    api.ledgerWorkers().then(setWorkers).catch(() => setWorkers([]));
+  }, [api, month, version]);
+  const reload = () => setVersion(v => v + 1);
+
+  const saveWorker = async () => {
+    const input = { name: draft.name, monthlySalary: num(draft.salary), active: draft.active };
+    if (await run(async () => { if (editing == null) await api.ledgerAddWorker(input); else await api.ledgerUpdateWorker(editing, input); }, editing == null ? '선별 인력을 추가했습니다' : '선별 인력을 고쳤습니다')) { setDraft(blank); setEditing(null); reload(); }
+  };
+
+  return (
+    <div>
+      <div className="toolbar no-print">
+        <label>월급 월 <input type="month" aria-label="월급 월" value={month} onChange={e => setMonth(e.target.value)} /></label>
+        <label>지급일 <input type="date" aria-label="월급 지급일" value={payDate} onChange={e => setPayDate(e.target.value)} /></label>
+        <span className="hint">지급일을 비우면 그 달 말일({wm?.defaultPayDate ?? ''})로 기록합니다</span>
+        <button onClick={() => window.print()}>인쇄</button>
+      </div>
+      {loadError && <p className="bad" role="alert">{loadError}</p>}
+      {wm && (
+        <div className="report">
+          <h2>{wm.month} 선별 인력 월급 <small>지급 {won(wm.paidTotal)}원 · 남은 지급 예정 {won(wm.dueTotal)}원</small></h2>
+          <table className="form" aria-label="월급 현황">
+            <thead><tr><th>이름</th><th>월급</th><th>지급액</th><th>상태</th><th className="no-print" /></tr></thead>
+            <tbody>
+              {wm.rows.map(r => (
+                <tr key={r.workerId}>
+                  <th>{r.name}{r.active ? '' : ' (사용 안 함)'}</th><td className="num">{won(r.monthlySalary)}</td>
+                  <td className="num">{r.payment ? won(r.payment.amount) : <input type="number" className="no-print" aria-label={`지급액 ${r.name}`} min={1} placeholder={String(r.monthlySalary)} value={amounts[r.workerId] ?? ''} onChange={e => setAmounts({ ...amounts, [r.workerId]: e.target.value })} style={{ width: '8rem' }} />}</td>
+                  <td>{r.payment ? `${r.payment.paidAt} 지급` : r.active ? <b>미지급</b> : ''}</td>
+                  <td className="no-print">{r.payment
+                    ? <button aria-label={`${r.name} 지급 취소`} onClick={() => { if (window.confirm(`${r.name} 님의 ${wm.month} 월급 지급 기록을 취소할까요? 통장 지출 기록도 함께 지워집니다.`)) void run(async () => { await api.ledgerCancelWage(r.payment!.id); reload(); }, '월급 지급을 취소했습니다'); }}>지급 취소</button>
+                    : r.active && <button className="primary" aria-label={`${r.name} 지급`} onClick={() => void run(async () => { await api.ledgerPayWage(month, r.workerId, num(amounts[r.workerId] ?? '') ?? undefined, payDate || undefined); setAmounts({ ...amounts, [r.workerId]: '' }); reload(); }, `${r.name} 님 ${month} 월급을 지급했습니다`)}>지급</button>}</td>
+                </tr>
+              ))}
+              {!wm.rows.length && <tr><td colSpan={5} className="empty">등록된 선별 인력이 없습니다</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <h3 className="no-print">선별 인력 관리</h3>
+      <div className="toolbar no-print">
+        <label>이름 <input aria-label="인력 이름" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        <label>월급 <input type="number" aria-label="인력 월급" min={1} value={draft.salary} onChange={e => setDraft({ ...draft, salary: e.target.value })} style={{ width: '8rem' }} /></label>
+        <label className="check"><input type="checkbox" aria-label="인력 사용" checked={draft.active} onChange={e => setDraft({ ...draft, active: e.target.checked })} /> 사용(근무 중)</label>
+        <button className="primary" onClick={() => void saveWorker()}>{editing == null ? '인력 추가' : '인력 저장'}</button>
+        {editing != null && <button onClick={() => { setEditing(null); setDraft(blank); }}>수정 취소</button>}
+      </div>
+      <table className="form no-print" aria-label="선별 인력">
+        <thead><tr><th>이름</th><th>월급</th><th>상태</th><th /></tr></thead>
+        <tbody>
+          {workers.map(w => <tr key={w.id}><th>{w.name}</th><td className="num">{won(w.monthlySalary)}</td><td>{w.active ? '근무 중' : '사용 안 함'}</td>
+            <td><button aria-label={`${w.name} 수정`} onClick={() => { setEditing(w.id); setDraft({ name: w.name, salary: String(w.monthlySalary), active: w.active }); }}>수정</button></td></tr>)}
+        </tbody>
+      </table>
+      <p className="hint no-print">월급은 인원이 늘고 줄 수 있어 사람별로 관리합니다(10월~다음 해 6·7월 근무). 근무가 끝난 사람은 "사용"을 끄면 목록에서 빠집니다.</p>
+    </div>
+  );
+}
+
+function TransportTab({ api, run }: { api: Api; run: Run }) {
+  const [month, setMonth] = useState(localToday().slice(0, 7));
+  const [payDate, setPayDate] = useState('');
+  const [tm, setTm] = useState<TransportMonth | null>(null);
+  const [version, setVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => { api.ledgerTransport(month).then(t => { setTm(t); setLoadError(''); }).catch(e => { setTm(null); setLoadError(msgOf(e)); }); }, [api, month, version]);
+  const reload = () => setVersion(v => v + 1);
+  return (
+    <div>
+      <div className="toolbar no-print">
+        <label>운송 월 <input type="month" aria-label="운송비 월" value={month} onChange={e => setMonth(e.target.value)} /></label>
+        <label>지급일 <input type="date" aria-label="운송비 지급일" value={payDate} onChange={e => setPayDate(e.target.value)} /></label>
+        <span className="hint">비우면 그 달 말일({tm?.defaultPayDate ?? ''})</span>
+        <button onClick={() => window.print()}>인쇄</button>
+      </div>
+      {loadError && <p className="bad" role="alert">{loadError}</p>}
+      {tm && (
+        <div className="report">
+          <h2>{tm.month} 운송비 <small>지급 {won(tm.paidTotal)}원 · 남은 지급 예정 {won(tm.dueTotal)}원</small></h2>
+          <table className="form" aria-label="운송비 지급">
+            <thead><tr><th>운송자</th><th>박스</th><th>공제 금액</th><th>정산 건수</th><th>상태</th><th className="no-print" /></tr></thead>
+            <tbody>
+              {tm.rows.map(r => (
+                <tr key={r.transporter} className={r.changed ? 'warnrow' : undefined}>
+                  <th>{r.transporter}</th><td className="num">{won(r.boxes)}</td><td className="num">{won(r.amount)}</td><td className="num">{r.settlements}</td>
+                  <td>{r.paymentId == null ? <b>미지급</b> : <>{r.paidAt} 지급 {won(r.paidAmount ?? 0)}원{r.changed && <b className="bad"> · 지급 뒤 공제 금액이 바뀌었습니다({won(r.amount)}원). 차액을 확인해 주세요</b>}</>}</td>
+                  <td className="no-print">{r.paymentId == null
+                    ? <button className="primary" aria-label={`${r.transporter} 지급`} onClick={() => void run(async () => { await api.ledgerPayTransport(month, r.transporter, payDate || undefined); reload(); }, `${r.transporter} 님 ${month} 운송비를 지급했습니다`)}>지급</button>
+                    : <button aria-label={`${r.transporter} 지급 취소`} onClick={() => { if (window.confirm(`${r.transporter} 님의 ${month} 운송비 지급 기록을 취소할까요? 통장 지출 기록도 함께 지워집니다.`)) void run(async () => { await api.ledgerCancelTransport(r.paymentId!); reload(); }, '운송비 지급을 취소했습니다'); }}>지급 취소</button>}</td>
+                </tr>
+              ))}
+              {!tm.rows.length && <tr><td colSpan={6} className="empty">이 달에 운송비를 공제한 확정 정산이 없습니다</td></tr>}
+            </tbody>
+          </table>
+          <p className="hint">그 달 입고분의 확정된 정산에서 공제한 운송비(박스 × 330원)를 운송자(회원 정보의 운송자 이름)별로 합친 금액입니다. 월말에 한 번 지급합니다. 재정산·취소는 즉시 반영됩니다.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SummaryTab({ api, setError }: { api: Api; setError: (s: string) => void }) {
+  const [date, setDate] = useState(localToday());
+  const [sm, setSm] = useState<Summary | null>(null);
+  useEffect(() => { api.ledgerSummary(date).then(s => { setSm(s); setError(''); }).catch(e => { setSm(null); setError(msgOf(e)); }); }, [api, date, setError]);
+  return (
+    <div>
+      <div className="toolbar no-print">
+        <label>기준일 <input type="date" aria-label="요약 기준일" value={date} onChange={e => setDate(e.target.value)} /></label>
+        <span className="hint">기준일이 속한 회계연도(7월 ~ 다음 해 6월)를 보여 줍니다</span>
+        <button onClick={() => window.print()}>인쇄</button>
+        {!api.demo && <a className="btn" href={ledgerXlsxUrl.summary(date)} download>엑셀 저장</a>}
+      </div>
+      {sm && (
+        <div className="report">
+          <h2>회계연도 수입·지출 요약 <small>{sm.from} ~ {sm.to}</small></h2>
+          <div className="cols2">
+            <table className="form" aria-label="수입 항목">
+              <thead><tr><th>수입 항목</th><th>금액</th></tr></thead>
+              <tbody>
+                {sm.income.map(c => <tr key={c.category}><th>{c.category}</th><td className="num">{won(c.amount)}</td></tr>)}
+                {!sm.income.length && <tr><td colSpan={2} className="empty">수입 기록이 없습니다</td></tr>}
+                <tr className="sum"><th>수입 합계</th><td className="num">{won(sm.totalIn)}</td></tr>
+              </tbody>
+            </table>
+            <table className="form" aria-label="지출 항목">
+              <thead><tr><th>지출 항목</th><th>금액</th></tr></thead>
+              <tbody>
+                {sm.expense.map(c => <tr key={c.category}><th>{c.category}</th><td className="num">{won(c.amount)}</td></tr>)}
+                {!sm.expense.length && <tr><td colSpan={2} className="empty">지출 기록이 없습니다</td></tr>}
+                <tr className="sum"><th>지출 합계</th><td className="num">{won(sm.totalOut)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p><b>수입 − 지출 = {won(sm.net)}원</b></p>
+          <table className="form" aria-label="월별 수입·지출">
+            <thead><tr><th>월</th><th>수입</th><th>지출</th><th>차액</th></tr></thead>
+            <tbody>{sm.months.map(m => <tr key={m.month}><th>{m.month}</th><td className="num">{m.in ? won(m.in) : ''}</td><td className="num">{m.out ? won(m.out) : ''}</td><td className="num">{m.in || m.out ? won(m.in - m.out) : ''}</td></tr>)}</tbody>
+          </table>
+          <h3>인건비 지급 내역</h3>
+          <table className="form" aria-label="인건비 지급 내역">
+            <thead><tr><th>월</th><th>이름</th><th>금액</th><th>지급일</th></tr></thead>
+            <tbody>{sm.wages.map((w, i) => <tr key={i}><td>{w.month}</td><td>{w.name}</td><td className="num">{won(w.amount)}</td><td>{w.paidAt}</td></tr>)}
+              {!sm.wages.length && <tr><td colSpan={4} className="empty">지급 내역이 없습니다</td></tr>}</tbody>
+          </table>
+          <h3>운송비 지급 내역</h3>
+          <table className="form" aria-label="운송비 지급 내역">
+            <thead><tr><th>월</th><th>운송자</th><th>금액</th><th>지급일</th></tr></thead>
+            <tbody>{sm.transports.map((t, i) => <tr key={i}><td>{t.month}</td><td>{t.name}</td><td className="num">{won(t.amount)}</td><td>{t.paidAt}</td></tr>)}
+              {!sm.transports.length && <tr><td colSpan={4} className="empty">지급 내역이 없습니다</td></tr>}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

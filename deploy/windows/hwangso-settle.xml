@@ -1,0 +1,20 @@
+<!-- WinSW service definition. setup.iss fills the @...@ values and registers it with hwangso-settle.exe (WinSW).
+     Keep this file ASCII only: the installer edits it as text. -->
+<service>
+  <id>hwangso-settle</id>
+  <name>Hwangso Settle</name>
+  <description>Hwangso shipment and settlement server</description>
+  <executable>%BASE%\jre\bin\java.exe</executable>
+  <arguments>-Xms128m -Xmx512m -Dfile.encoding=UTF-8 -jar "%BASE%\app\hwangso-settle.jar"</arguments>
+  <depend>@DB_SERVICE@</depend>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>false</delayedAutoStart>
+  <onfailure action="restart" delay="10 sec"/>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+  <env name="HWANGSO_DB_PASSWORD" value="@DB_PASSWORD@"/>
+  <env name="HWANGSO_BACKUP_DIR" value="@BACKUP_DIR@"/>
+  <env name="SPRING_DATASOURCE_URL" value="jdbc:mariadb://127.0.0.1:@DB_PORT@/hwangso?useUnicode=true&amp;characterEncoding=utf8"/>
+</service>
