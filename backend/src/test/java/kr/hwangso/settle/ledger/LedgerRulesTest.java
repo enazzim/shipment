@@ -55,4 +55,14 @@ class LedgerRulesTest {
         assertEquals("홍길동", LedgerRules.checkWorkerName(" 홍길동 "));
         assertTrue(msg(() -> LedgerRules.checkWorkerName(" ")).contains("이름"));
     }
+
+    @Test
+    void accountRules() {
+        assertEquals("개인통장-반장", LedgerRules.checkAccountName(" 개인통장-반장 "));
+        assertTrue(msg(() -> LedgerRules.checkAccountName(" ")).contains("통장 이름"));
+        assertTrue(msg(() -> LedgerRules.checkAccountName("가".repeat(41))).contains("40자"));
+        assertEquals("PERSONAL", LedgerRules.checkAccountKind("PERSONAL"));
+        assertTrue(msg(() -> LedgerRules.checkAccountKind("X")).contains("법인/개인"));
+        assertTrue(msg(() -> LedgerRules.checkAccountKind(null)).contains("법인/개인"));
+    }
 }

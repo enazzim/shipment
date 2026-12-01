@@ -27,14 +27,16 @@ public class LedgerController {
 
     @GetMapping("/entries")
     public LedgerService.EntryList entries(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from, @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to,
-                                           @RequestParam(required = false) String direction, @RequestParam(required = false) String category) {
-        return service.entries(from, to, direction, category);
+                                           @RequestParam(required = false) String direction, @RequestParam(required = false) String category,
+                                           @RequestParam(required = false) Long accountId) {
+        return service.entries(from, to, direction, category, accountId);
     }
 
     @GetMapping("/entries.xlsx")
     public ResponseEntity<byte[]> entriesXlsx(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from, @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to,
-                                              @RequestParam(required = false) String direction, @RequestParam(required = false) String category) {
-        return xlsx("입출금_%s_%s.xlsx".formatted(from, to), LedgerXlsx.entries(service.entries(from, to, direction, category)));
+                                              @RequestParam(required = false) String direction, @RequestParam(required = false) String category,
+                                              @RequestParam(required = false) Long accountId) {
+        return xlsx("입출금_%s_%s.xlsx".formatted(from, to), LedgerXlsx.entries(service.entries(from, to, direction, category, accountId)));
     }
 
     @PostMapping("/entries")
@@ -50,6 +52,21 @@ public class LedgerController {
     @DeleteMapping("/entries/{id}")
     public void deleteEntry(@PathVariable long id) {
         service.deleteEntry(id);
+    }
+
+    @GetMapping("/accounts")
+    public List<LedgerService.Account> accounts() {
+        return service.accounts();
+    }
+
+    @PostMapping("/accounts")
+    public Map<String, Long> addAccount(@RequestBody LedgerService.AccountInput in) {
+        return Map.of("id", service.addAccount(in));
+    }
+
+    @PutMapping("/accounts/{id}")
+    public void updateAccount(@PathVariable long id, @RequestBody LedgerService.AccountInput in) {
+        service.updateAccount(id, in);
     }
 
     @GetMapping("/categories")
@@ -103,13 +120,15 @@ public class LedgerController {
     }
 
     @GetMapping("/summary")
-    public LedgerService.Summary summary(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDate date) {
-        return service.summary(date != null ? date : LocalDate.now());
+    public LedgerService.Summary summary(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDate date,
+                                         @RequestParam(required = false) Long accountId) {
+        return service.summary(date != null ? date : LocalDate.now(), accountId);
     }
 
     @GetMapping("/summary.xlsx")
-    public ResponseEntity<byte[]> summaryXlsx(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDate date) {
-        var s = service.summary(date != null ? date : LocalDate.now());
+    public ResponseEntity<byte[]> summaryXlsx(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDate date,
+                                              @RequestParam(required = false) Long accountId) {
+        var s = service.summary(date != null ? date : LocalDate.now(), accountId);
         return xlsx("수입지출요약_%s_%s.xlsx".formatted(s.from(), s.to()), LedgerXlsx.summary(s));
     }
 

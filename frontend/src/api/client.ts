@@ -12,7 +12,7 @@ import {
   gradeRatioFrom, incuCompareFrom, marketsFrom, type GradeRatio, type IncuCompare, type Markets, type Span,
 } from '../domain/analysis';
 import {
-  LedgerStore, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
+  LedgerStore, type Account, type AccountInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
 import { byOutletFrom, detailFrom, intakeFrom, yearlyFrom, type ByOutlet, type Detail, type IntakeReport, type SettleFact, type Yearly } from '../domain/report';
@@ -125,7 +125,10 @@ export interface Api {
   backupOpenFolder(): Promise<boolean>;
   auditLog(params: { from?: string; to?: string; entity?: string; limit?: number }): Promise<AuditPage>;
   /** 간단 장부(F10): 법인통장 입출금, 선별 인력 월급, 운송비 월말 지급, 회계연도 요약 */
-  ledgerEntries(from: string, to: string, direction?: string, category?: string): Promise<EntryList>;
+  ledgerEntries(from: string, to: string, direction?: string, category?: string, accountId?: number): Promise<EntryList>;
+  ledgerAccounts(): Promise<Account[]>;
+  ledgerAddAccount(input: AccountInput): Promise<void>;
+  ledgerUpdateAccount(id: number, input: AccountInput): Promise<void>;
   ledgerAddEntry(input: EntryInput): Promise<void>;
   ledgerUpdateEntry(id: number, input: EntryInput): Promise<void>;
   ledgerDeleteEntry(id: number): Promise<void>;
@@ -133,12 +136,12 @@ export interface Api {
   ledgerAddWorker(input: WorkerInput): Promise<void>;
   ledgerUpdateWorker(id: number, input: WorkerInput): Promise<void>;
   ledgerWages(month: string): Promise<WageMonth>;
-  ledgerPayWage(month: string, workerId: number, amount?: number, paidAt?: string): Promise<void>;
+  ledgerPayWage(month: string, workerId: number, amount?: number, paidAt?: string, accountId?: number): Promise<void>;
   ledgerCancelWage(id: number): Promise<void>;
   ledgerTransport(month: string): Promise<TransportMonth>;
-  ledgerPayTransport(month: string, transporter: string, paidAt?: string): Promise<void>;
+  ledgerPayTransport(month: string, transporter: string, paidAt?: string, accountId?: number): Promise<void>;
   ledgerCancelTransport(id: number): Promise<void>;
-  ledgerSummary(date: string): Promise<LedgerSummary>;
+  ledgerSummary(date: string, accountId?: number): Promise<LedgerSummary>;
   /** 분석(F9): 공판장별 실적, 인큐 출고 대비 출하, 등급 비율. 시차·허용률을 비우면 설정값(10일·10%) */
   analysisMarkets(from: string, to: string): Promise<Markets>;
   analysisIncu(from: string, to: string, lag?: number, tolerance?: number): Promise<IncuCompare>;
@@ -199,8 +202,8 @@ export const transfersXlsxUrl = (date: string, onlyPending: boolean) => '/api/se
 
 /** 장부 엑셀 내려받기 주소 */
 export const ledgerXlsxUrl = {
-  entries: (from: string, to: string, direction?: string, category?: string) => '/api/ledger/entries.xlsx' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}) }),
-  summary: (date: string) => '/api/ledger/summary.xlsx' + q({ date }),
+  entries: (from: string, to: string, direction?: string, category?: string, accountId?: number) => '/api/ledger/entries.xlsx' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}), ...(accountId ? { accountId } : {}) }),
+  summary: (date: string, accountId?: number) => '/api/ledger/summary.xlsx' + q({ date, ...(accountId ? { accountId } : {}) }),
 };
 
 /** 분석 엑셀 내려받기 주소 */
@@ -289,7 +292,10 @@ export const serverApi: Api = {
   backupRestore: (name, confirm) => http('POST', '/api/admin/backup/restore', { name, confirm }),
   backupOpenFolder: async () => (await http<{ opened: boolean }>('POST', '/api/admin/backup/open-folder')).opened,
   auditLog: p => http('GET', '/api/admin/audit' + q({ ...(p.from ? { from: p.from } : {}), ...(p.to ? { to: p.to } : {}), ...(p.entity ? { entity: p.entity } : {}), limit: p.limit ?? 100 })),
-  ledgerEntries: (from, to, direction, category) => http('GET', '/api/ledger/entries' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}) })),
+  ledgerEntries: (from, to, direction, category, accountId) => http('GET', '/api/ledger/entries' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}), ...(accountId ? { accountId } : {}) })),
+  ledgerAccounts: () => http('GET', '/api/ledger/accounts'),
+  ledgerAddAccount: async input => { await http('POST', '/api/ledger/accounts', input); },
+  ledgerUpdateAccount: (id, input) => http('PUT', `/api/ledger/accounts/${id}`, input),
   ledgerAddEntry: async input => { await http('POST', '/api/ledger/entries', input); },
   ledgerUpdateEntry: (id, input) => http('PUT', `/api/ledger/entries/${id}`, input),
   ledgerDeleteEntry: id => http('DELETE', `/api/ledger/entries/${id}`),
@@ -297,12 +303,12 @@ export const serverApi: Api = {
   ledgerAddWorker: async input => { await http('POST', '/api/ledger/workers', input); },
   ledgerUpdateWorker: (id, input) => http('PUT', `/api/ledger/workers/${id}`, input),
   ledgerWages: month => http('GET', '/api/ledger/wages' + q({ month })),
-  ledgerPayWage: async (month, workerId, amount, paidAt) => { await http('POST', '/api/ledger/wages', { month, workerId, amount: amount ?? null, paidAt: paidAt ?? null }); },
+  ledgerPayWage: async (month, workerId, amount, paidAt, accountId) => { await http('POST', '/api/ledger/wages', { month, workerId, amount: amount ?? null, paidAt: paidAt ?? null, accountId: accountId ?? null }); },
   ledgerCancelWage: id => http('DELETE', `/api/ledger/wages/${id}`),
   ledgerTransport: month => http('GET', '/api/ledger/transport' + q({ month })),
-  ledgerPayTransport: async (month, transporter, paidAt) => { await http('POST', '/api/ledger/transport', { month, transporter, paidAt: paidAt ?? null }); },
+  ledgerPayTransport: async (month, transporter, paidAt, accountId) => { await http('POST', '/api/ledger/transport', { month, transporter, paidAt: paidAt ?? null, accountId: accountId ?? null }); },
   ledgerCancelTransport: id => http('DELETE', `/api/ledger/transport/${id}`),
-  ledgerSummary: date => http('GET', '/api/ledger/summary' + q({ date })),
+  ledgerSummary: (date, accountId) => http('GET', '/api/ledger/summary' + q({ date, ...(accountId ? { accountId } : {}) })),
   analysisMarkets: (from, to) => http('GET', '/api/analysis/markets' + q({ from, to })),
   analysisIncu: (from, to, lag, tolerance) => http('GET', '/api/analysis/incu' + q({ from, to, ...(lag != null ? { lag } : {}), ...(tolerance != null ? { tolerance } : {}) })),
   analysisGradeRatio: (span, date) => http('GET', '/api/analysis/grade-ratio' + q({ span, date })),
@@ -984,7 +990,10 @@ function demoApi(): Api {
     backupRestore: async () => { throw new Error('데모 모드에서는 백업·복구를 쓸 수 없습니다'); },
     backupOpenFolder: async () => false,
     auditLog: async () => ({ rows: [], more: false, entities: [] }),
-    ledgerEntries: async (from, to, direction, category) => ledger.listEntries(from, to, direction, category),
+    ledgerEntries: async (from, to, direction, category, accountId) => ledger.listEntries(from, to, direction, category, accountId),
+    ledgerAccounts: async () => ledger.listAccounts(),
+    ledgerAddAccount: async input => { ledger.addAccount(input); },
+    ledgerUpdateAccount: async (id, input) => ledger.updateAccount(id, input),
     ledgerAddEntry: async input => { ledger.addEntry(input); },
     ledgerUpdateEntry: async (id, input) => ledger.updateEntry(id, input),
     ledgerDeleteEntry: async id => ledger.deleteEntry(id),
@@ -992,12 +1001,12 @@ function demoApi(): Api {
     ledgerAddWorker: async input => { ledger.addWorker(input); },
     ledgerUpdateWorker: async (id, input) => ledger.updateWorker(id, input),
     ledgerWages: async month => ledger.wageMonth(month),
-    ledgerPayWage: async (month, workerId, amount, paidAt) => { ledger.payWage({ month, workerId, amount, paidAt }); },
+    ledgerPayWage: async (month, workerId, amount, paidAt, accountId) => { ledger.payWage({ month, workerId, amount, paidAt, accountId }); },
     ledgerCancelWage: async id => ledger.cancelWage(id),
     ledgerTransport: async month => ledger.transportMonth(month),
-    ledgerPayTransport: async (month, transporter, paidAt) => { ledger.payTransport({ month, transporter, paidAt }); },
+    ledgerPayTransport: async (month, transporter, paidAt, accountId) => { ledger.payTransport({ month, transporter, paidAt, accountId }); },
     ledgerCancelTransport: async id => ledger.cancelTransport(id),
-    ledgerSummary: async date => ledger.summary(date),
+    ledgerSummary: async (date, accountId) => ledger.summary(date, accountId),
     analysisMarkets: async (from, to) => marketsFrom(auctions.map(a => {
       const o = OUTLETS.find(x => x.code === a.outletCode);
       return { marketId: a.marketId, market: MARKETS.find(m => m.id === a.marketId)?.name ?? '', grade: o?.name ?? a.outletCode, gradeSort: o?.sortOrder ?? 0,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LedgerStore, checkCategory, checkDate, checkMonth, endOfMonth, fiscalYear, type TransportFact } from './ledger';
+import { LedgerStore, checkAccountKind, checkAccountName, checkCategory, checkDate, checkMonth, endOfMonth, fiscalYear, type TransportFact } from './ledger';
 
 const msg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
 const TODAY = '2026-11-22';
@@ -119,5 +119,69 @@ describe('회계연도 요약', () => {
     expect(m.months.find(x => x.month === '2026-11')).toMatchObject({ in: 500000, out: 2_130_000 });
     expect(m.wages.map(w => w.name)).toEqual(['선별1', '선별2']);
     expect(s.summary('2026-03-01').income).toEqual([{ category: '보조금', amount: 300000 }]);
+  });
+});
+
+describe('통장 여러 개', () => {
+  const acc = (o: Partial<{ name: string; kind: string; bankName: string; accountNo: string; active: boolean }> = {}) =>
+    ({ name: '개인통장-반장', kind: 'PERSONAL', bankName: '농협', accountNo: '123-45', active: true, ...o });
+
+  it('이름·종류 검증과 기본 통장', () => {
+    expect(checkAccountName(' 개인통장 ')).toBe('개인통장');
+    expect(msg(() => checkAccountName(' '))).toContain('통장 이름');
+    expect(checkAccountKind('PERSONAL')).toBe('PERSONAL');
+    expect(msg(() => checkAccountKind('X'))).toContain('법인/개인');
+    const s = store();
+    expect(s.listAccounts().map(a => [a.name, a.isDefault])).toEqual([['법인통장', true]]);
+  });
+
+  it('통장 추가·수정, 이름 중복·기본 통장 중지 거부', () => {
+    const s = store();
+    const id = s.addAccount(acc());
+    expect(s.listAccounts().map(a => a.name)).toEqual(['법인통장', '개인통장-반장']);
+    expect(msg(() => s.addAccount(acc()))).toContain('같은 이름');
+    expect(msg(() => s.updateAccount(1, acc({ name: '법인통장', kind: 'CORPORATE', active: false })))).toContain('기본 통장');
+    s.updateAccount(id, acc({ active: false }));
+    expect(s.listAccounts().map(a => a.name)).toEqual(['법인통장', '개인통장-반장']);   // 사용 안 함은 뒤로
+  });
+
+  it('기록은 통장을 고르고, 비우면 기본 통장. 통장별 조회·합계', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    s.addEntry(entry({ direction: 'OUT', category: '기타 지출', amount: 10000 }));                       // 기본
+    s.addEntry({ ...entry({ direction: 'OUT', category: '기타 지출', amount: 3000 }), accountId: p });
+    s.addEntry({ ...entry({ direction: 'IN', category: '찬조금', amount: 50000 }), accountId: p });
+    const all = s.listEntries('2026-11-01', '2026-11-30');
+    expect(all.rows.length).toBe(3);
+    expect(all.accountName).toBeNull();
+    const personal = s.listEntries('2026-11-01', '2026-11-30', null, null, p);
+    expect(personal.rows.map(r => r.accountName)).toEqual(['개인통장-반장', '개인통장-반장']);
+    expect([personal.totalIn, personal.totalOut, personal.accountName]).toEqual([50000, 3000, '개인통장-반장']);
+    expect(s.listEntries('2026-11-01', '2026-11-30', null, null, 1).totalOut).toBe(10000);
+  });
+
+  it('사용 중지한 통장에는 새 기록을 못 하지만 원래 그 통장의 기록은 고칠 수 있다', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    const e = s.addEntry({ ...entry({ direction: 'OUT', category: '기타 지출', amount: 3000 }), accountId: p });
+    s.updateAccount(p, acc({ active: false }));
+    expect(msg(() => s.addEntry({ ...entry(), accountId: p }))).toContain('사용 중지');
+    expect(() => s.updateEntry(e, { ...entry({ direction: 'OUT', category: '기타 지출', amount: 4000 }), accountId: p })).not.toThrow();
+    expect(msg(() => s.listEntries('2026-11-01', '2026-11-30', null, null, 99))).toContain('통장을 찾을 수 없습니다');
+  });
+
+  it('월급·운송비 지급은 고른 통장(비우면 기본)에서 나간 것으로 기록되고 요약은 통장별로 나뉜다', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    s.payWage({ month: '2026-10', workerId: 1 });                         // 기본 통장
+    s.payWage({ month: '2026-10', workerId: 2, accountId: p });           // 개인통장
+    const rows = s.listEntries('2026-10-01', '2026-10-31').rows;
+    expect(rows.map(r => r.accountName).sort()).toEqual(['개인통장-반장', '법인통장']);
+    expect(rows.every(r => r.auto)).toBe(true);
+    const all = s.summary('2026-10-31');
+    expect(all.totalOut).toBe(3_800_000);
+    expect(all.accounts.map(a => [a.name, a.out])).toEqual([['법인통장', 1_900_000], ['개인통장-반장', 1_900_000]]);
+    const one = s.summary('2026-10-31', p);
+    expect([one.totalOut, one.accountName, one.wages.length]).toEqual([1_900_000, '개인통장-반장', 1]);
   });
 });

@@ -77,6 +77,20 @@ public final class LedgerRules {
         return new LocalDate[]{from, from.plusYears(1).minusDays(1)};
     }
 
+    public static final List<String> ACCOUNT_KINDS = List.of("CORPORATE", "PERSONAL");
+
+    public static String checkAccountName(String n) {
+        String t = n == null ? "" : n.strip();
+        if (t.isEmpty()) throw new IllegalArgumentException("통장 이름을 입력해 주세요");
+        if (t.length() > 40) throw new IllegalArgumentException("통장 이름은 40자 이내로 입력해 주세요");
+        return t;
+    }
+
+    public static String checkAccountKind(String k) {
+        if (k == null || !ACCOUNT_KINDS.contains(k)) throw new IllegalArgumentException("통장 종류(법인/개인)를 선택해 주세요");
+        return k;
+    }
+
     public static String checkWorkerName(String n) {
         String t = n == null ? "" : n.strip();
         if (t.isEmpty()) throw new IllegalArgumentException("이름을 입력해 주세요");

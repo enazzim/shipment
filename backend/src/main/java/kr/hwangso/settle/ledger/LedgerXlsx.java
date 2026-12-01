@@ -13,9 +13,9 @@ public final class LedgerXlsx {
     public static byte[] entries(LedgerService.EntryList l) {
         List<Object[]> rows = new ArrayList<>();
         for (var e : l.rows())
-            rows.add(new Object[]{e.entryDate().toString(), "IN".equals(e.direction()) ? "수입" : "지출", e.category(), e.amount(), e.memberName(), e.memo()});
-        rows.add(new Object[]{"합계", "수입 " + l.totalIn(), "지출 " + l.totalOut(), l.totalIn() - l.totalOut(), "", "수입 − 지출"});
-        return AnalysisXlsx.table("입출금", "법인통장 입출금", "%s ~ %s".formatted(l.from(), l.to()), List.of("날짜", "구분", "항목", "금액", "회원", "메모"), rows, true);
+            rows.add(new Object[]{e.entryDate().toString(), e.accountName(), "IN".equals(e.direction()) ? "수입" : "지출", e.category(), e.amount(), e.memberName(), e.memo()});
+        rows.add(new Object[]{"합계", "", "수입 " + l.totalIn(), "지출 " + l.totalOut(), l.totalIn() - l.totalOut(), "", "수입 − 지출"});
+        return AnalysisXlsx.table("입출금", (l.accountName() == null ? "입출금(전체 통장)" : l.accountName() + " 입출금"), "%s ~ %s".formatted(l.from(), l.to()), List.of("날짜", "통장", "구분", "항목", "금액", "회원", "메모"), rows, true);
     }
 
     public static byte[] summary(LedgerService.Summary s) {
@@ -28,6 +28,7 @@ public final class LedgerXlsx {
         for (var w : s.wages()) rows.add(new Object[]{"인건비", w.month() + " " + w.name(), w.amount()});
         for (var t : s.transports()) rows.add(new Object[]{"운송비", t.month() + " " + t.name(), t.amount()});
         rows.add(new Object[]{"", "수입 − 지출", s.net()});
-        return AnalysisXlsx.table("연간 요약", "회계연도 수입·지출 요약", "%s ~ %s".formatted(s.from(), s.to()), List.of("구분", "항목", "금액"), rows, true);
+        if (s.accountId() == null) for (var a : s.accounts()) rows.add(new Object[]{"통장별", a.name() + " 수입 " + a.in() + " / 지출 " + a.out(), a.in() - a.out()});
+        return AnalysisXlsx.table("연간 요약", "회계연도 수입·지출 요약" + (s.accountName() == null ? "(전체 통장)" : " - " + s.accountName()), "%s ~ %s".formatted(s.from(), s.to()), List.of("구분", "항목", "금액"), rows, true);
     }
 }

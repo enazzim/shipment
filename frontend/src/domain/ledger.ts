@@ -11,9 +11,14 @@ export const IN_CATEGORIES = ['입회비', '찬조금', '보조금', '정산 대
 export const OUT_CATEGORIES = ['운영비-전기료', '운영비-수도요금', '운영비-소모품', '인큐 대금', '기타 지출'];
 const NOBODY = '(운송자 미지정)';
 
-export interface Entry { id: number; entryDate: string; direction: 'IN' | 'OUT'; category: string; amount: number; memberId: number | null; memberName: string | null; memo: string | null; receiptFile: string | null; auto: boolean }
-export interface EntryInput { entryDate: string; direction: string; category: string; amount: number | null; memberId: number | null; memo: string; receiptFile: string }
-export interface EntryList { from: string; to: string; rows: Entry[]; totalIn: number; totalOut: number }
+export interface Entry { id: number; entryDate: string; direction: 'IN' | 'OUT'; category: string; amount: number; memberId: number | null; memberName: string | null; memo: string | null; receiptFile: string | null; auto: boolean; accountId: number; accountName: string }
+export interface EntryInput { entryDate: string; direction: string; category: string; amount: number | null; memberId: number | null; memo: string; receiptFile: string; accountId?: number | null }
+export interface EntryList { from: string; to: string; rows: Entry[]; totalIn: number; totalOut: number; accountId: number | null; accountName: string | null }
+export type AccountKind = 'CORPORATE' | 'PERSONAL';
+export const ACCOUNT_KIND_LABEL: Record<AccountKind, string> = { CORPORATE: '법인', PERSONAL: '개인' };
+export interface Account { id: number; name: string; kind: AccountKind; bankName: string | null; accountNo: string | null; isDefault: boolean; active: boolean }
+export interface AccountInput { name: string; kind: string; bankName: string; accountNo: string; active: boolean }
+export interface AccountTotal { accountId: number; name: string; in: number; out: number }
 export interface Worker { id: number; name: string; monthlySalary: number; active: boolean }
 export interface WorkerInput { name: string; monthlySalary: number | null; active: boolean }
 export interface WagePay { id: number; amount: number; paidAt: string }
@@ -24,7 +29,7 @@ export interface TransportMonth { month: string; defaultPayDate: string; rows: T
 export interface MonthTotal { month: string; in: number; out: number }
 export interface CategoryTotal { category: string; amount: number }
 export interface PayRow { month: string; name: string; amount: number; paidAt: string }
-export interface Summary { from: string; to: string; months: MonthTotal[]; income: CategoryTotal[]; expense: CategoryTotal[]; totalIn: number; totalOut: number; net: number; wages: PayRow[]; transports: PayRow[] }
+export interface Summary { from: string; to: string; months: MonthTotal[]; income: CategoryTotal[]; expense: CategoryTotal[]; totalIn: number; totalOut: number; net: number; wages: PayRow[]; transports: PayRow[]; accountId: number | null; accountName: string | null; accounts: AccountTotal[] }
 
 const fail = (m: string): never => { throw new Error(m); };
 
@@ -76,6 +81,16 @@ export function fiscalYear(anchor: string, startMonth: number): { from: string; 
   const from = `${sy}-${String(startMonth).padStart(2, '0')}-01`;
   return { from, to: addDays(`${sy + 1}-${String(startMonth).padStart(2, '0')}-01`, -1) };
 }
+export function checkAccountName(n: string | null | undefined): string {
+  const t = (n ?? '').trim();
+  if (!t) return fail('통장 이름을 입력해 주세요');
+  if (t.length > 40) return fail('통장 이름은 40자 이내로 입력해 주세요');
+  return t;
+}
+export function checkAccountKind(k: string | null | undefined): AccountKind {
+  if (k !== 'CORPORATE' && k !== 'PERSONAL') return fail('통장 종류(법인/개인)를 선택해 주세요');
+  return k;
+}
 export function checkWorkerName(n: string | null | undefined): string {
   const t = (n ?? '').trim();
   if (!t) return fail('이름을 입력해 주세요');
@@ -89,7 +104,7 @@ export function checkWorkerName(n: string | null | undefined): string {
 export interface TransportFact { receiptDate: string; transporter: string | null; boxes: number; amount: number; settlementId: number }
 
 export class LedgerStore {
-  private entries: (Omit<Entry, 'memberName' | 'auto'>)[] = [];
+  private entries: (Omit<Entry, 'memberName' | 'auto' | 'accountName'>)[] = [];
   private workers: Worker[] = [
     { id: 1, name: '선별1', monthlySalary: 1_900_000, active: true },
     { id: 2, name: '선별2', monthlySalary: 1_900_000, active: true },
@@ -97,26 +112,61 @@ export class LedgerStore {
   ];
   private wages: { id: number; workerId: number; month: string; amount: number; paidAt: string; ledgerId: number }[] = [];
   private tpays: { id: number; month: string; transporter: string; boxes: number; amount: number; paidAt: string; ledgerId: number }[] = [];
-  private seq = { entry: 1, worker: 4, wage: 1, tpay: 1 };
+  private accounts: Account[] = [{ id: 1, name: '법인통장', kind: 'CORPORATE', bankName: null, accountNo: null, isDefault: true, active: true }];
+  private seq = { entry: 1, worker: 4, wage: 1, tpay: 1, account: 2 };
 
   constructor(private memberName: (id: number) => string | null, private today: () => string, private transportFacts: () => TransportFact[], private fiscalStart = 7) {}
 
+  private entryAccount(id: number): number { return this.entries.find(e => e.id === id)?.accountId ?? 1; }
   private isAuto(id: number) { return this.wages.some(w => w.ledgerId === id) || this.tpays.some(t => t.ledgerId === id); }
-  private view(e: Omit<Entry, 'memberName' | 'auto'>): Entry { return { ...e, memberName: e.memberId == null ? null : this.memberName(e.memberId), auto: this.isAuto(e.id) }; }
-
-  listEntries(from: string, to: string, direction?: string | null, category?: string | null): EntryList {
-    checkPeriod(from, to);
-    const dir = direction ? checkDirection(direction) : null, cat = category?.trim() || null;
-    const rows = this.entries.filter(e => e.entryDate >= from && e.entryDate <= to && (!dir || e.direction === dir) && (!cat || e.category === cat))
-      .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.id - a.id).map(e => this.view(e));
-    return { from, to, rows, totalIn: rows.filter(r => r.direction === 'IN').reduce((s, r) => s + r.amount, 0), totalOut: rows.filter(r => r.direction === 'OUT').reduce((s, r) => s + r.amount, 0) };
+  private view(e: Omit<Entry, 'memberName' | 'auto' | 'accountName'>): Entry {
+    return { ...e, memberName: e.memberId == null ? null : this.memberName(e.memberId), auto: this.isAuto(e.id), accountName: this.account(e.accountId).name };
   }
 
-  private clean(input: EntryInput) {
+  // ───── 통장 ─────
+  listAccounts(): Account[] { return [...this.accounts].sort((a, b) => Number(b.active) - Number(a.active) || a.id - b.id); }
+  private account(id: number): Account { return this.accounts.find(a => a.id === id) ?? fail(`통장을 찾을 수 없습니다: ${id}`); }
+  private defaultAccount(): Account { return this.accounts.find(a => a.isDefault) ?? fail('기본 통장이 없습니다'); }
+  /** 비우면 기본 통장. 사용 중지한 통장에는 새로 기록할 수 없다(원래 그 통장의 기록을 고치는 경우는 허용) */
+  private usable(id: number | null | undefined, keep?: number): number {
+    if (id == null) return this.defaultAccount().id;
+    const a = this.account(id);
+    if (!a.active && id !== keep) fail(`사용 중지된 통장입니다: ${a.name}`);
+    return a.id;
+  }
+  private freeName(name: string, except?: number) { if (this.accounts.some(a => a.name === name && a.id !== except)) fail(`같은 이름의 통장이 이미 있습니다: ${name}`); }
+  addAccount(input: AccountInput): number {
+    const name = checkAccountName(input.name), kind = checkAccountKind(input.kind), bankName = checkMemo(input.bankName, 30), accountNo = checkMemo(input.accountNo, 40);
+    this.freeName(name);
+    const id = this.seq.account++;
+    this.accounts.push({ id, name, kind, bankName, accountNo, isDefault: false, active: input.active !== false });
+    return id;
+  }
+  updateAccount(id: number, input: AccountInput): void {
+    const a = this.account(id), name = checkAccountName(input.name), kind = checkAccountKind(input.kind);
+    const bankName = checkMemo(input.bankName, 30), accountNo = checkMemo(input.accountNo, 40), active = input.active !== false;
+    if (a.isDefault && !active) fail('기본 통장은 사용 중지할 수 없습니다');
+    this.freeName(name, id);
+    Object.assign(a, { name, kind, bankName, accountNo, active });
+  }
+
+
+  listEntries(from: string, to: string, direction?: string | null, category?: string | null, accountId?: number | null): EntryList {
+    checkPeriod(from, to);
+    const dir = direction ? checkDirection(direction) : null, cat = category?.trim() || null;
+    const filter = accountId == null ? null : this.account(accountId);
+    const rows = this.entries.filter(e => e.entryDate >= from && e.entryDate <= to && (!dir || e.direction === dir) && (!cat || e.category === cat) && (!filter || e.accountId === filter.id))
+      .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.id - a.id).map(e => this.view(e));
+    return { from, to, rows, totalIn: rows.filter(r => r.direction === 'IN').reduce((s, r) => s + r.amount, 0), totalOut: rows.filter(r => r.direction === 'OUT').reduce((s, r) => s + r.amount, 0),
+      accountId: filter?.id ?? null, accountName: filter?.name ?? null };
+  }
+
+  private clean(input: EntryInput, keepAccountId?: number) {
     const direction = checkDirection(input.direction);
     if (input.memberId != null && this.memberName(input.memberId) == null) fail(`회원을 찾을 수 없습니다: ${input.memberId}`);
     return { entryDate: checkDate(input.entryDate, this.today(), '날짜'), direction, category: checkCategory(input.category), amount: checkAmount(input.amount, '금액'),
-      memberId: input.memberId ?? null, memo: checkMemo(input.memo), receiptFile: checkMemo(input.receiptFile, 260) };
+      memberId: input.memberId ?? null, memo: checkMemo(input.memo), receiptFile: checkMemo(input.receiptFile, 260),
+      accountId: this.usable(input.accountId, keepAccountId) };
   }
 
   addEntry(input: EntryInput): number {
@@ -130,7 +180,7 @@ export class LedgerStore {
   updateEntry(id: number, input: EntryInput): void {
     const e = this.find(id);
     if (this.isAuto(id)) fail('월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소한 뒤 다시 기록해 주세요');
-    Object.assign(e, this.clean(input));
+    Object.assign(e, this.clean(input, e.accountId));
   }
 
   deleteEntry(id: number): void {
@@ -139,9 +189,9 @@ export class LedgerStore {
     this.entries = this.entries.filter(e => e.id !== id);
   }
 
-  private autoEntry(date: string, category: string, amount: number, memo: string): number {
-    const id = this.seq.entry++;
-    this.entries.push({ id, entryDate: date, direction: 'OUT', category, amount, memberId: null, memo, receiptFile: null });
+  private autoEntry(date: string, category: string, amount: number, memo: string, accountId?: number | null): number {
+    const acc = this.usable(accountId), id = this.seq.entry++;
+    this.entries.push({ id, entryDate: date, direction: 'OUT', category, amount, memberId: null, memo, receiptFile: null, accountId: acc });
     return id;
   }
 
@@ -169,7 +219,7 @@ export class LedgerStore {
       dueTotal: rows.filter(r => !r.payment && r.active).reduce((s, r) => s + r.monthlySalary, 0) };
   }
 
-  payWage(input: { month: string; workerId: number | null; amount?: number | null; paidAt?: string | null }): number {
+  payWage(input: { month: string; workerId: number | null; amount?: number | null; paidAt?: string | null; accountId?: number | null }): number {
     if (input.workerId == null) fail('선별 인력을 선택해 주세요');
     const month = checkMonth(input.month);
     const w = this.workers.find(x => x.id === input.workerId) ?? fail(`선별 인력을 찾을 수 없습니다: ${input.workerId}`);
@@ -177,7 +227,7 @@ export class LedgerStore {
     if (this.wages.some(x => x.workerId === w.id && x.month === month)) fail(`${w.name} 님의 ${month} 월급은 이미 지급 기록이 있습니다`);
     const amount = checkAmount(input.amount ?? w.monthlySalary, '월급 지급액');
     const paidAt = checkDate(input.paidAt ?? endOfMonth(month), this.today(), '지급일');
-    const ledgerId = this.autoEntry(paidAt, WAGE, amount, `${w.name} ${month} 월급`), id = this.seq.wage++;
+    const ledgerId = this.autoEntry(paidAt, WAGE, amount, `${w.name} ${month} 월급`, input.accountId), id = this.seq.wage++;
     this.wages.push({ id, workerId: w.id, month, amount, paidAt, ledgerId });
     return id;
   }
@@ -207,13 +257,13 @@ export class LedgerStore {
       paidTotal: rows.filter(r => r.paymentId != null).reduce((s, r) => s + (r.paidAmount ?? 0), 0) };
   }
 
-  payTransport(input: { month: string; transporter: string; paidAt?: string | null }): number {
+  payTransport(input: { month: string; transporter: string; paidAt?: string | null; accountId?: number | null }): number {
     const month = checkMonth(input.month), name = checkWorkerName(input.transporter);
     const row = this.transportMonth(month).rows.find(r => r.transporter === name) ?? fail(`${name} 에 ${month} 운송비 공제 내역이 없습니다`);
     if (row.paymentId != null) fail(`${name} 님의 ${month} 운송비는 이미 지급 기록이 있습니다`);
     const amount = checkAmount(row.amount, '운송비 지급액');
     const paidAt = checkDate(input.paidAt ?? endOfMonth(month), this.today(), '지급일');
-    const ledgerId = this.autoEntry(paidAt, TRANSPORT, amount, `${name} ${month} 운송비`), id = this.seq.tpay++;
+    const ledgerId = this.autoEntry(paidAt, TRANSPORT, amount, `${name} ${month} 운송비`, input.accountId), id = this.seq.tpay++;
     this.tpays.push({ id, month, transporter: name, boxes: row.boxes, amount, paidAt, ledgerId });
     return id;
   }
@@ -224,15 +274,17 @@ export class LedgerStore {
     this.entries = this.entries.filter(e => e.id !== t.ledgerId);
   }
 
-  summary(anchor: string): Summary {
+  summary(anchor: string, accountId?: number | null): Summary {
     const fy = fiscalYear(anchor, this.fiscalStart);
+    const filter = accountId == null ? null : this.account(accountId);
     const months = new Map<string, { in: number; out: number }>();
     for (let y = Number(fy.from.slice(0, 4)), m = Number(fy.from.slice(5, 7)), i = 0; i < 12; i++, m++) {
       if (m > 12) { m = 1; y++; }
       months.set(`${y}-${String(m).padStart(2, '0')}`, { in: 0, out: 0 });
     }
     const inCat = new Map<string, number>(), outCat = new Map<string, number>();
-    for (const e of this.entries.filter(x => x.entryDate >= fy.from && x.entryDate <= fy.to)) {
+    const inYear = this.entries.filter(x => x.entryDate >= fy.from && x.entryDate <= fy.to);
+    for (const e of inYear.filter(x => !filter || x.accountId === filter.id)) {
       const mo = months.get(e.entryDate.slice(0, 7))!;
       if (e.direction === 'IN') { mo.in += e.amount; inCat.set(e.category, (inCat.get(e.category) ?? 0) + e.amount); }
       else { mo.out += e.amount; outCat.set(e.category, (outCat.get(e.category) ?? 0) + e.amount); }
@@ -243,10 +295,16 @@ export class LedgerStore {
     const fm = fy.from.slice(0, 7), tm = fy.to.slice(0, 7);
     return {
       from: fy.from, to: fy.to, months: [...months.entries()].map(([month, v]) => ({ month, ...v })), income, expense, totalIn, totalOut, net: totalIn - totalOut,
-      wages: this.wages.filter(w => w.month >= fm && w.month <= tm).sort((a, b) => a.month.localeCompare(b.month) || a.workerId - b.workerId)
+      wages: this.wages.filter(w => w.month >= fm && w.month <= tm && (!filter || this.entryAccount(w.ledgerId) === filter.id)).sort((a, b) => a.month.localeCompare(b.month) || a.workerId - b.workerId)
         .map(w => ({ month: w.month, name: this.workers.find(x => x.id === w.workerId)?.name ?? '', amount: w.amount, paidAt: w.paidAt })),
-      transports: this.tpays.filter(t => t.month >= fm && t.month <= tm).sort((a, b) => a.month.localeCompare(b.month) || a.id - b.id)
+      transports: this.tpays.filter(t => t.month >= fm && t.month <= tm && (!filter || this.entryAccount(t.ledgerId) === filter.id)).sort((a, b) => a.month.localeCompare(b.month) || a.id - b.id)
         .map(t => ({ month: t.month, name: t.transporter, amount: t.amount, paidAt: t.paidAt })),
+      accountId: filter?.id ?? null, accountName: filter?.name ?? null,
+      accounts: this.listAccounts().filter(a => a.active || inYear.some(e => e.accountId === a.id)).map(a => ({
+        accountId: a.id, name: a.name,
+        in: inYear.filter(e => e.accountId === a.id && e.direction === 'IN').reduce((x, e) => x + e.amount, 0),
+        out: inYear.filter(e => e.accountId === a.id && e.direction === 'OUT').reduce((x, e) => x + e.amount, 0),
+      })),
     };
   }
 }
