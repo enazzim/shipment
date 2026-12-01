@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:18080' },
+    proxy: { '/api': process.env.VITE_API_TARGET ?? 'http://127.0.0.1:18080' },   // 시험 서버를 볼 때는 VITE_API_TARGET 로 바꾼다
   },
   build: { outDir: 'dist', sourcemap: false },
 });

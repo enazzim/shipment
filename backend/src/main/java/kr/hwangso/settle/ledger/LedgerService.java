@@ -406,7 +406,7 @@ public class LedgerService {
                   JOIN receipt r ON r.id = s.receipt_id
                   JOIN member m ON m.id = s.member_id
                  WHERE sd.type = 'TRANSPORT' AND r.receipt_date BETWEEN :f AND :t
-                 GROUP BY 1 ORDER BY 1
+                 GROUP BY 1 HAVING SUM(sd.amount) > 0 ORDER BY 1
                 """).param("nobody", NOBODY).param("f", month.atDay(1)).param("t", month.atEndOfMonth())
                 .query((rs, n) -> new Cur(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getInt(4))).list();
         record Pd(long id, long amount, LocalDate at) {}

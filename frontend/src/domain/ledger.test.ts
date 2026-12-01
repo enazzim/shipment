@@ -122,6 +122,17 @@ describe('회계연도 요약', () => {
   });
 });
 
+describe('운송비 지급 대상', () => {
+  it('0원 운송비 그룹은 목록에서 빠지고, 금액이 있는 운송자만 나온다', () => {
+    const s = store();
+    facts = [
+      { receiptDate: '2026-11-05', transporter: null, boxes: 0, amount: 0, settlementId: 1 },
+      { receiptDate: '2026-11-06', transporter: '운송자A', boxes: 20, amount: 6600, settlementId: 2 },
+    ];
+    expect(s.transportMonth('2026-11').rows.map(r => [r.transporter, r.amount])).toEqual([['운송자A', 6600]]);
+  });
+});
+
 describe('통장 여러 개', () => {
   const acc = (o: Partial<{ name: string; kind: string; bankName: string; accountNo: string; active: boolean }> = {}) =>
     ({ name: '개인통장-반장', kind: 'PERSONAL', bankName: '농협', accountNo: '123-45', active: true, ...o });

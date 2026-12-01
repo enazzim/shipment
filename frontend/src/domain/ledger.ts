@@ -301,6 +301,8 @@ export class LedgerStore {
       c.boxes += f.boxes; c.amount += f.amount; c.ids.add(f.settlementId); cur.set(name, c);
     }
     const paid = new Map(this.tpays.filter(t => t.month === month).map(t => [t.transporter, t]));
+    // 운송비가 0원인 그룹(운송 미이용 회원의 0원 줄)은 지급 대상이 아니므로 뺀다. 이미 지급한 운송자는 그대로 보인다.
+    for (const [n, c] of [...cur.entries()]) if (c.amount <= 0) cur.delete(n);
     const names = [...new Set([...[...cur.keys()].sort(), ...paid.keys()])];
     const rows: TransportRow[] = names.map(n => {
       const c = cur.get(n), p = paid.get(n);
