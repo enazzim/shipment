@@ -26,6 +26,7 @@ export function SettingsSection({ api }: { api: Api }) {
     setSaving(true); setErr(''); setMsg('');
     try {
       const saved = await api.saveSettings({ ...s, avgPriceWindowDays: Number(days), rawContiBoxes: Number(conti) });
+      window.dispatchEvent(new Event('hwangso:settings'));   // 메뉴 표시가 바뀌었을 수 있으니 상단 메뉴가 다시 읽는다
       setS(saved); setDays(String(saved.avgPriceWindowDays)); setConti(String(saved.rawContiBoxes)); setMsg('저장했습니다. 다음 정산부터 적용됩니다.');
     } catch (e) {
       setErr(errorMessage(e));
@@ -58,6 +59,11 @@ export function SettingsSection({ api }: { api: Api }) {
         <label>원물 1콘티 = 종이박스(개)
           <input inputMode="numeric" aria-label="원물 1콘티 종이박스" value={conti} onChange={e => setConti(e.target.value)} />
           <span className="eg">원물 대조와 운송비(입고 박스 × 단가)의 기준. 쿠팡·이마트 출고 콘티와는 별개입니다.</span>
+        </label>
+      </div>
+      <div className="fgrid">
+        <label className="wide check"><input type="checkbox" aria-label="소모품 메뉴 사용" checked={s.suppliesMenu} onChange={e => setS({ ...s, suppliesMenu: e.target.checked })} /> 소모품(인큐·종이박스) 메뉴 사용
+          <span className="eg">끄면 상단 메뉴, 정산의 ‘인큐 미수 공제’ 선택, 분석의 ‘인큐 대비 출하’가 숨겨집니다. 입력한 자료와 아직 받지 못한 미수금은 그대로 남고, 정산 때 자동으로 계속 공제됩니다.</span>
         </label>
       </div>
       <p className="hint">

@@ -14,7 +14,7 @@ type Tab = 'settle' | 'history' | 'transfer' | 'print';
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
 
 /** 정산: 미정산 입고 선택 → 시세·공제 확인 → 확정 → 정산서 인쇄/PDF. 확정 내역(재정산·취소)과 이체 목록은 다른 탭. */
-export function SettlementPage({ api }: { api: Api }) {
+export function SettlementPage({ api, suppliesMenu = true }: { api: Api; suppliesMenu?: boolean }) {
   const [tab, setTab] = useState<Tab>('settle');
   const [focus, setFocus] = useState<{ id: number; date: string } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
@@ -185,7 +185,7 @@ export function SettlementPage({ api }: { api: Api }) {
                 </select></label>
               </div>
               <label className="check"><input type="checkbox" checked={chargeFee} onChange={e => setChargeFee(e.target.checked)} /> 밀린 회비 공제</label>
-              <label className="check"><input type="checkbox" checked={includeIncu} onChange={e => setIncludeIncu(e.target.checked)} /> 인큐 미수 공제</label>
+              {suppliesMenu && <label className="check"><input type="checkbox" checked={includeIncu} onChange={e => setIncludeIncu(e.target.checked)} /> 소모품(인큐) 미수 공제</label>}
             </>
           )}
 

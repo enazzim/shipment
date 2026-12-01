@@ -11,8 +11,9 @@ const pctText = (v: number | null | undefined) => (v == null ? '' : `${v.toFixed
 const signed = (n: number) => (n > 0 ? `+${won(n)}` : won(n));
 
 /** 분석 3종(반장님용): 공판장별 실적 · 인큐 출고 대비 출하 · 등급 비율. 인쇄·엑셀 저장 */
-export function AnalysisPage({ api }: { api: Api }) {
-  const [tab, setTab] = useState<Tab>('markets');
+export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesMenu?: boolean }) {
+  const [tabState, setTab] = useState<Tab>('markets');
+  const tab: Tab = tabState === 'incu' && !suppliesMenu ? 'markets' : tabState;   // 소모품 메뉴를 끄면 인큐 분석은 숨긴다
   const [from, setFrom] = useState(addDays(localToday(), -30));
   const [to, setTo] = useState(localToday());
   const [lag, setLag] = useState('');
@@ -48,7 +49,7 @@ export function AnalysisPage({ api }: { api: Api }) {
   return (
     <section className="analysis-page">
       <div className="subnav no-print" role="tablist">
-        {([['markets', '공판장별 실적'], ['incu', '인큐 대비 출하'], ['ratio', '등급 비율']] as const).map(([k, label]) => (
+        {([['markets', '공판장별 실적'], ['incu', '인큐 대비 출하'], ['ratio', '등급 비율']] as const).filter(([k]) => k !== 'incu' || suppliesMenu).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : undefined} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>

@@ -405,7 +405,7 @@ function demoApi(): Api {
       ['NH_COMMISSION', 0.1, '이마트 농협 수수료(참고)']] as [string, number, string][]
   ).map(([type, value, memo], i) => ({ id: i + 1, type, value, effectiveFrom: '2025-10-01', memo }));
   let checkState: CheckRules = { ...DEFAULT_CHECK };
-  let settingsState: MasterSettings = { commissionRounding: 'TEN_HALF_UP', avgPriceRounding: 'TEN_DOWN', avgPriceWindowDays: 7, rawContiBoxes: DEFAULT_CONTI_BOXES };
+  let settingsState: MasterSettings = { commissionRounding: 'TEN_HALF_UP', avgPriceRounding: 'TEN_DOWN', avgPriceWindowDays: 7, rawContiBoxes: DEFAULT_CONTI_BOXES, suppliesMenu: true };
   const issuerRows: Issuer[] = [
     { id: 1, name: '황소작목반', isDefault: true }, { id: 2, name: '농업회사법인 진주농원', isDefault: false },
   ];

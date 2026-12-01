@@ -78,6 +78,8 @@ export interface MasterSettings {
   avgPriceWindowDays: number;
   /** 원물 1콘티 = 종이박스 몇 개(원물 대조·운송비 기준) */
   rawContiBoxes: number;
+  /** 소모품(인큐·종이박스) 메뉴 표시. 끄면 탭·정산의 인큐 선택·R2 분석이 숨겨지고 데이터는 그대로 */
+  suppliesMenu: boolean;
 }
 
 export interface Issuer {

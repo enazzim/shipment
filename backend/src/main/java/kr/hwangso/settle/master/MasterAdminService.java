@@ -249,14 +249,16 @@ public class MasterAdminService {
 
     // ───────────────────────── 끝수 처리·평균 시세 설정 ─────────────────────────
 
-    public record Settings(String commissionRounding, String avgPriceRounding, int avgPriceWindowDays, int rawContiBoxes) {}
+    public record Settings(String commissionRounding, String avgPriceRounding, int avgPriceWindowDays, int rawContiBoxes,
+                           boolean suppliesMenu) {}
 
     public Settings settings() {
         return new Settings(
                 master.setting("commission.rounding", "TEN_HALF_UP"),
                 master.setting("avgprice.rounding", "TEN_DOWN"),
                 Integer.parseInt(master.setting("avgprice.window.days", "7")),
-                RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES))));
+                RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES))),
+                !"false".equals(master.setting("menu.supplies", "true")));   // 소모품(인큐·종이박스) 메뉴 표시 — 데이터·미수금은 그대로
     }
 
     @Transactional
@@ -270,6 +272,7 @@ public class MasterAdminService {
         putSetting("avgprice.rounding", in.avgPriceRounding());
         putSetting("avgprice.window.days", String.valueOf(in.avgPriceWindowDays()));
         putSetting("raw.conti.boxes", String.valueOf(in.rawContiBoxes()));
+        putSetting("menu.supplies", String.valueOf(in.suppliesMenu()));
         audit.record("SETTING", 0, "UPDATE", settingsMap(before), settingsMap(in));
         return settings();
     }
@@ -282,7 +285,7 @@ public class MasterAdminService {
     private static Map<String, Object> settingsMap(Settings s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("commissionRounding", s.commissionRounding()); m.put("avgPriceRounding", s.avgPriceRounding());
-        m.put("avgPriceWindowDays", s.avgPriceWindowDays()); m.put("rawContiBoxes", s.rawContiBoxes());
+        m.put("avgPriceWindowDays", s.avgPriceWindowDays()); m.put("rawContiBoxes", s.rawContiBoxes()); m.put("suppliesMenu", s.suppliesMenu());
         return m;
     }
 
