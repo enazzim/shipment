@@ -16,5 +16,5 @@ deploy/windows/release/
 deploy/windows/*.exe
 
 # local DB credentials (never commit)
-db/
+/db/
 *.exe
