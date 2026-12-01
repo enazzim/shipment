@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averagePrice, byOutletFrom, checkPeriod, checkYear, detailFrom, yearlyFrom, type SettleFact } from './report';
+import { averagePrice, byOutletFrom, checkPeriod, checkYear, detailFrom, intakeFrom, needsAttention, yearlyFrom, type IntakeInput, type SettleFact } from './report';
 
 const msg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
 
@@ -110,5 +110,52 @@ describe('출고처별 합계', () => {
     const mixed = [fact({ id: 1, memberId: 1, receiptDate: '2026-11-01', lines: [CP2(4, 12000)] }), fact({ id: 2, memberId: 1, receiptDate: '2026-11-02', lines: [CP2(10, 13500)] })];
     // (4×12,000 + 10×13,500) ÷ 14 = 183,000 ÷ 14 = 13,071.4 → 13,071
     expect(byOutletFrom(mixed, '2026-11-01', '2026-11-30').rows[0].averagePrice).toBe(13071);
+  });
+});
+
+describe('원물 대조표(서버 IntakeReportRules 와 같은 규칙)', () => {
+  const D1 = '2026-11-20', D2 = '2026-11-21';
+  const inp = (id: number, date: string, memberNo: number, raw: number, sorted: number, loss: number, o: Partial<IntakeInput> = {}): IntakeInput => ({
+    receiptId: id, date, seq: 1, memberId: id, memberNo, memberName: `회원${memberNo}`, rawConti: raw, rawBoxesSnapshot: null,
+    sortedBoxes: sorted, lossBoxes: loss, settled: false, memo: null, ...o,
+  });
+  const data = [
+    inp(1, D1, 1, 10, 18, 2),                       // 20 = 18 + 2 → 일치
+    inp(2, D1, 2, 10, 18, 0, { memo: '잔량' }),     // 차이 +2
+    inp(3, D1, 3, 5, 0, 0),                         // 선별 대기
+    inp(4, D1, 4, 0, 12, 0),                        // 원물 미입력
+    inp(5, D2, 1, 9, 18, 0, { settled: true }),     // 일치(정산됨)
+  ];
+
+  it('건별 상태: 일치·차이·선별 대기·원물 미입력', () => {
+    const r = intakeFrom(data, D1, D2, false, 2);
+    expect(r.rows.map(x => x.status)).toEqual(['MATCH', 'DIFF', 'WAITING', 'NO_RAW', 'MATCH']);
+    expect(r.rows[1]).toMatchObject({ diff: 2, rawBoxes: 20, memo: '잔량' });
+    expect(r.rows[3].diff).toBe(0);
+    expect([r.diffCount, r.waitingCount, r.noRawCount]).toEqual([1, 1, 1]);
+  });
+
+  it('확인이 필요한 건만: 일치는 빠지고 차이·대기·미입력만', () => {
+    expect(intakeFrom(data, D1, D2, true, 2).rows.map(x => x.receiptId)).toEqual([2, 3, 4]);
+    expect(needsAttention('MATCH')).toBe(false);
+    expect(needsAttention('EMPTY')).toBe(false);
+  });
+
+  it('입고일별 합계는 필터와 상관없이 그날 전체, 차이는 일치·차이 건만', () => {
+    for (const only of [false, true]) {
+      const [d1, d2] = intakeFrom(data, D1, D2, only, 2).days;
+      expect(d1).toMatchObject({ date: D1, receipts: 4, rawConti: 25, rawBoxes: 50, sortedBoxes: 48, lossBoxes: 2, diff: 2, diffCount: 1, waitingCount: 1, noRawCount: 1 });
+      expect(d2.diff).toBe(0);
+    }
+  });
+
+  it('정산이 끝난 건은 확정 시점 환산 박스를 쓰고, 없으면 현재 설정으로 계산', () => {
+    expect(intakeFrom([inp(1, D1, 1, 10, 18, 2, { rawBoxesSnapshot: 20, settled: true })], D1, D1, false, 3).rows[0]).toMatchObject({ rawBoxes: 20, status: 'MATCH' });
+    expect(intakeFrom([inp(2, D1, 1, 10, 18, 2)], D1, D1, false, 3).rows[0].rawBoxes).toBe(30);
+  });
+
+  it('기간 밖 입고는 빠지고, 기간 오류는 서버와 같은 메시지', () => {
+    expect(intakeFrom(data, D2, D2, false, 2).rows.map(x => x.receiptId)).toEqual([5]);
+    expect(msg(() => intakeFrom(data, D2, D1, false, 2))).toContain('앞입니다');
   });
 });

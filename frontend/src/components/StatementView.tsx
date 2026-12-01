@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { won } from '../domain/settlement';
-import { statementScale, type StatementDoc } from '../domain/statement';
+import { intakeText, statementScale, type StatementDoc } from '../domain/statement';
 
 const cell = (v: number | null) => (v == null ? '' : won(v));
 
@@ -15,6 +15,7 @@ export function StatementView({ doc }: { doc: StatementDoc }) {
         <span>입고일자 {doc.receiptDate}</span>
         <span>정산일자 {doc.settleDate}</span>
       </div>
+      {intakeText(doc) && <p className="st-intake">{intakeText(doc)}</p>}
       {doc.note && <p className="st-note">{doc.note}</p>}
       <table>
         <thead><tr><th>출고처</th><th>박스</th><th>시세</th><th>금액</th><th>비고</th></tr></thead>

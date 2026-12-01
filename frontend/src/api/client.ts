@@ -15,7 +15,7 @@ import {
   LedgerStore, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
-import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type SettleFact, type Yearly } from '../domain/report';
+import { byOutletFrom, detailFrom, intakeFrom, yearlyFrom, type ByOutlet, type Detail, type IntakeReport, type SettleFact, type Yearly } from '../domain/report';
 import {
   checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
 } from '../domain/settlementFlow';
@@ -109,6 +109,8 @@ export interface Api {
   memberDetail(memberId: number, from: string, to: string): Promise<Detail>;
   yearlySales(year: number, includeNh: boolean): Promise<Yearly>;
   salesByOutlet(from: string, to: string): Promise<ByOutlet>;
+  /** 원물 대조표: 정산 여부와 상관없이 입력된 입고 전체(선별 대기·미정산 포함). onlyIssues 면 확인이 필요한 건만 */
+  intakeReport(from: string, to: string, onlyIssues: boolean): Promise<IntakeReport>;
   /** 관리(F11): 로그인, 백업·복구, 변경 이력. 데모 모드에서는 로그인이 없고 백업·복구는 쓸 수 없다 */
   authStatus(): Promise<AuthStatus>;
   authSetup(password: string): Promise<void>;
@@ -189,6 +191,7 @@ export const reportXlsxUrl = {
   detail: (memberId: number, from: string, to: string) => '/api/reports/member-detail.xlsx' + q({ memberId, from, to }),
   yearly: (year: number, includeNh: boolean) => '/api/reports/yearly.xlsx' + q({ year, includeNh }),
   byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
+  intake: (from: string, to: string, onlyIssues: boolean) => '/api/reports/intake.xlsx' + q({ from, to, onlyIssues }),
 };
 
 /** 장부 엑셀 내려받기 주소 */
@@ -270,6 +273,7 @@ export const serverApi: Api = {
   memberDetail: (memberId, from, to) => http('GET', '/api/reports/member-detail' + q({ memberId, from, to })),
   yearlySales: (year, includeNh) => http('GET', '/api/reports/yearly' + q({ year, includeNh })),
   salesByOutlet: (from, to) => http('GET', '/api/reports/by-outlet' + q({ from, to })),
+  intakeReport: (from, to, onlyIssues) => http('GET', '/api/reports/intake' + q({ from, to, onlyIssues })),
   authStatus: () => http('GET', '/api/auth/status'),
   authSetup: async password => { await http('POST', '/api/auth/setup', { password }); },
   authLogin: async password => { await http('POST', '/api/auth/login', { password }); },
@@ -546,6 +550,7 @@ function demoApi(): Api {
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
     return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
       settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
+      intake: r.raw > 0 ? { rawConti: r.raw, rawBoxes: r.raw * DEFAULT_CONTI_BOXES, lossBoxes: r.loss } : null,
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
@@ -949,6 +954,15 @@ function demoApi(): Api {
     },
     yearlySales: async (year, includeNh) => yearlyFrom(demoFacts(), year, includeNh),
     salesByOutlet: async (from, to) => byOutletFrom(demoFacts(), from, to),
+    intakeReport: async (from, to, onlyIssues) => intakeFrom(receipts.map(r => {
+      const m = MEMBERS.find(x => x.id === r.memberId)!;
+      const confirmed = settlements.some(s => s.receiptId === r.id && s.status === 'CONFIRMED');
+      return {
+        receiptId: r.id, date: r.date, seq: r.seq, memberId: m.id, memberNo: m.memberNo, memberName: m.name, rawConti: r.raw,
+        rawBoxesSnapshot: confirmed && r.raw > 0 ? r.raw * DEFAULT_CONTI_BOXES : null,
+        sortedBoxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0), lossBoxes: r.loss, settled: r.status === 'SETTLED', memo: r.memo,
+      };
+    }), from, to, onlyIssues, DEFAULT_CONTI_BOXES),
     authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
     authSetup: async () => { /* 데모 모드는 로그인이 없다 */ },
     authLogin: async () => { /* 데모 모드는 로그인이 없다 */ },

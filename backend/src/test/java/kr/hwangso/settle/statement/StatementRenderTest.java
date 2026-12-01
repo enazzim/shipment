@@ -68,6 +68,44 @@ class StatementRenderTest {
         assertFalse(t.contains("무효"), "확정 정산서에 경고가 붙으면 안 됨");
     }
 
+    /** 검증 예시에 원물 입고를 붙인 정산서: 원물 10콘티(20박스) → 선별 18박스 · 손실 2박스 */
+    static StatementData withIntake(String note) {
+        StatementData b = sample("CONFIRMED", note);
+        return new StatementData(b.settlementId(), b.revision(), b.status(), b.memberNo(), b.memberName(), b.receiptDate(), b.settleDate(),
+                b.issuerName(), b.outlets(), b.totalBoxes(), b.salesAmount(), b.deductions(), b.deductionTotal(), b.payout(), b.carryOver(), note,
+                new kr.hwangso.settle.receipt.RawIntake(10, 20, 2));
+    }
+
+    @Test
+    void intakeLineIsPrintedOnOnePage() throws Exception {
+        byte[] pdf = StatementPdf.pdf(List.of(withIntake(null)));
+        assertEquals(1, pages(pdf));
+        String t = text(pdf);
+        assertTrue(t.contains("원물 10콘티(20박스) → 선별 18박스 · 손실 2박스"), t);
+        assertTrue(t.contains("40,900"), "금액은 그대로");
+        // 경고 문구와 함께여도 한 쪽
+        assertEquals(1, pages(StatementPdf.pdf(List.of(withIntake("※ 재정산 전의 이전 판입니다. 회원에게 보내지 마세요.")))));
+    }
+
+    @Test
+    void noIntakeMeansNoIntakeLine() throws Exception {
+        StatementData d = sample("CONFIRMED", null);
+        assertNull(d.intake());
+        assertNull(d.intakeLine());
+        assertFalse(text(StatementPdf.pdf(List.of(d))).contains("원물"), "원물이 없으면 원물 줄을 그리지 않는다");
+    }
+
+    @Test
+    void intakeLineInExcel() throws Exception {
+        byte[] xlsx = StatementXlsx.build(withIntake(null));
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            boolean found = false;
+            for (Row r : wb.getSheetAt(0)) for (Cell c : r) if (c.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                    && c.getStringCellValue().equals("원물 10콘티(20박스) → 선별 18박스 · 손실 2박스")) found = true;
+            assertTrue(found, "엑셀에 원물 줄이 없음");
+        }
+    }
+
     @Test
     void supersededVersionCarriesWarning() throws Exception {
         String t = text(StatementPdf.pdf(List.of(sample("SUPERSEDED", "※ 재정산 전의 이전 판입니다. 회원에게 보내지 마세요."))));

@@ -241,8 +241,13 @@ export interface Preview {
   result: SettlementResult; rates: RateSnapshot; warnings: string[];
   /** 참고용 안내(원물·선별 수량 차이 등). warnings 와 달리 정산 확정을 막지 않는다 */
   notices?: string[];
+  /** 정산서에 싣는 원물 입고 요약(원물이 입력되지 않은 입고는 null) */
+  intake?: RawIntake | null;
   previous?: PreviousSettlement | null;
 }
+
+/** 원물 입고 요약: 원물 콘티, 그때의 환산 박스, 선별 손실 박스 */
+export interface RawIntake { rawConti: number; rawBoxes: number; lossBoxes: number }
 
 /** NORMAL 처음 이체 / EXTRA 재정산 차액 이체 / CARRY 입금액 0 이하(이월) / OVERPAID 과지급(다음 정산에서 차감) / SAME 이미 보낸 금액과 같음 */
 export type TransferKind = 'NORMAL' | 'EXTRA' | 'CARRY' | 'OVERPAID' | 'SAME';

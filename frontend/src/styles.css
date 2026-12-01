@@ -188,6 +188,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .statement td:last-child { font-size: calc(9.5pt * var(--k)); }
 .statement table { margin-bottom: calc(5mm * var(--k)); }
 .statement .st-note { color: #c01f1f; font-weight: 700; margin: 0 0 3mm; }
+.statement .st-intake { margin: 0 0 3mm; font-weight: 600; }
 .statement[data-status="SUPERSEDED"], .statement[data-status="CANCELLED"] { outline: 2px dashed #c01f1f; }
 .print-only { display: none; }
 .statement-tab tr.on { background: var(--accent-weak); }
@@ -296,3 +297,10 @@ table.rawtable tr.wait td { background: #fffbe6; }
 table.rawtable td.st { text-align: left; white-space: nowrap; }
 
 .notice { color: #8a5a00; background: #fff8e1; border: 1px solid #f0d58a; border-radius: 4px; padding: .3rem .5rem; margin: .3rem 0; }
+
+/* 원물 대조표(조회) */
+.report table.intake tr.diff td, .report table.intake tr.diff th { background: #fff1f0; }
+.report table.intake tr.wait td, .report table.intake tr.wait th { background: #fffbe6; }
+.report table.intake td.d { font-weight: 700; }
+.report table.intake tr.diff td.d { color: var(--warn); }
+.report table.intake td.memo { text-align: left; max-width: 22rem; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, DEFAULT_RATES } from './settlement';
-import { docFromPreview, statementFileBase, statementNote, statementScale, withIssuer, type StatementDoc } from './statement';
+import { docFromPreview, intakeText, statementFileBase, statementNote, statementScale, withIssuer, type StatementDoc } from './statement';
 import type { Outlet, OutletLine, Preview } from './types';
 
 const O = (id: number, code: string, name: string, group: Outlet['group'], per = 1): Outlet =>
@@ -79,5 +79,25 @@ describe('정산서 문서(서버 StatementService 와 같은 규칙)', () => {
     expect(statementFileBase(doc)).toBe('01_김황소_2026-10-30');
     expect(statementFileBase({ memberNo: 5, memberName: '김/황:소*?', receiptDate: '2026-10-30' })).toBe('05_김황소_2026-10-30');
     expect(statementFileBase({ memberNo: 5, memberName: '///', receiptDate: '2026-10-30' })).toBe('05_회원_2026-10-30');
+  });
+});
+
+describe('정산서의 원물 입고 줄(서버 RawIntake.line 과 같은 문구)', () => {
+  it('원물 10콘티(20박스) → 선별 18박스 · 손실 2박스', () => {
+    const d = docFromPreview({ ...sample(), intake: { rawConti: 10, rawBoxes: 20, lossBoxes: 2 } }, OUTLETS, '황소작목반');
+    expect(d.intake).toEqual({ rawConti: 10, rawBoxes: 20, lossBoxes: 2 });
+    expect(intakeText(d)).toBe('원물 10콘티(20박스) → 선별 18박스 · 손실 2박스');
+    expect(d.payout).toBe(40_900);   // 금액은 그대로
+  });
+
+  it('원물이 없으면 줄이 없다', () => {
+    expect(intakeText(docFromPreview(sample(), OUTLETS, 'x'))).toBeNull();
+    expect(docFromPreview({ ...sample(), intake: null }, OUTLETS, 'x').intake).toBeNull();
+  });
+
+  it('원물 줄이 있으면 한 쪽 배율 계산에 한 줄이 더해진다', () => {
+    const base = docFromPreview(sample(), OUTLETS, 'x');
+    const withIn = docFromPreview({ ...sample(), intake: { rawConti: 9, rawBoxes: 18, lossBoxes: 0 } }, OUTLETS, 'x');
+    expect(statementScale(withIn)).toBeLessThanOrEqual(statementScale(base));
   });
 });

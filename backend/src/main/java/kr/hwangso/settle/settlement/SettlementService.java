@@ -8,6 +8,7 @@ import kr.hwangso.settle.member.Member;
 import kr.hwangso.settle.member.MemberRepository;
 import kr.hwangso.settle.price.PriceService;
 import kr.hwangso.settle.receipt.RawCheckRules;
+import kr.hwangso.settle.receipt.RawIntake;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
@@ -68,7 +69,7 @@ public class SettlementService {
     public record Preview(long receiptId, long memberId, String memberName, int memberNo, LocalDate receiptDate,
                           LocalDate settleDate, Map<String, Long> appliedPrices, Map<String, String> priceSource,
                           SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous,
-                          List<String> notices) {}
+                          List<String> notices, RawIntake intake) {}
     // warnings = 확정을 막는 문제(시세 없음 등), notices = 참고용 안내(원물·선별 수량 차이 — 확정은 막지 않는다)
 
     /**
@@ -154,7 +155,7 @@ public class SettlementService {
     // ───── 미리보기 ─────
 
     private record Ctx(Member member, LocalDate receiptDate, LocalDate settleDate, SettlementInput input, Map<String, Long> prices,
-                       Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices,
+                       Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices, RawIntake intake,
                        List<Long> incuIssueIds, List<Long> carryIds, String feeMonthAfter, Set<String> excluded) {}
 
     /**
@@ -185,7 +186,7 @@ public class SettlementService {
                     later == null, later == null ? null : blockedMessage(later));
         }).orElse(null);
         return new Preview(req.receiptId(), c.member().id(), c.member().name(), c.member().memberNo(),
-                c.receiptDate(), c.settleDate(), c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices());
+                c.receiptDate(), c.settleDate(), c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices(), c.intake());
     }
 
     private Ctx build(PreviewRequest req) {
@@ -291,7 +292,7 @@ public class SettlementService {
         extras.addAll(manual);
 
         SettlementInput input = new SettlementInput(lines, head.packing(), member.transportApplied(), extras);
-        return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings, notices,
+        return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings, notices, RawIntake.of(head.rawConti(), contiBoxes, head.lossBoxes()),
                 incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded);
     }
 
@@ -346,14 +347,17 @@ public class SettlementService {
         jdbc.sql("""
                 INSERT INTO settlement (receipt_id, member_id, settle_date, revision, status, issuer_id, total_boxes,
                        sales_amount, nh_reference_amount, deduction_total, payout, carry_over, rate_snapshot, reason,
-                       prev_fee_month, paid_before, supersedes_id)
-                VALUES (:r, :m, :d, :rev, 'CONFIRMED', :iss, :tb, :sa, :nh, :dt, :p, :co, :rs, :reason, :pfm, :pb, :sup)
+                       prev_fee_month, paid_before, supersedes_id, raw_conti, raw_boxes, loss_boxes)
+                VALUES (:r, :m, :d, :rev, 'CONFIRMED', :iss, :tb, :sa, :nh, :dt, :p, :co, :rs, :reason, :pfm, :pb, :sup, :rc, :rb, :lb)
                 """)
                 .param("r", req.receiptId()).param("m", c.member().id()).param("d", settleDate).param("rev", revision)
                 .param("iss", req.issuerId()).param("tb", r.totalBoxes()).param("sa", r.salesAmount())
                 .param("nh", r.nhReferenceAmount()).param("dt", r.deductionTotal()).param("p", r.payout())
                 .param("co", r.carryOverToNext()).param("rs", c.rates().toString()).param("reason", reason)
                 .param("pfm", prevFeeMonth).param("pb", paidBefore).param("sup", supersedes)
+                .param("rc", c.intake() == null ? null : c.intake().rawConti())
+                .param("rb", c.intake() == null ? null : c.intake().rawBoxes())
+                .param("lb", c.intake() == null ? 0 : c.intake().lossBoxes())
                 .update(kh);
         long sid = kh.getKey().longValue();
 

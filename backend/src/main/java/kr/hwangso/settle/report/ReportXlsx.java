@@ -174,6 +174,42 @@ public final class ReportXlsx {
         }
     }
 
+    private static String statusText(String st) {
+        return switch (st) { case "MATCH" -> "일치"; case "DIFF" -> "차이 있음"; case "WAITING" -> "선별 대기"; case "NO_RAW" -> "원물 미입력"; default -> ""; };
+    }
+
+    /** 원물 대조표: 입고 건별(회원 × 입고일 × 회차) 표와 입고일별 합계 표 */
+    public static byte[] intake(IntakeReportRules.Report r) {
+        try (Book b = new Book("원물 대조표")) {
+            b.title("원물·선별 대조표", 11);
+            b.note("입고일 %s ~ %s · 원물 1콘티 = %d박스 · 차이 = 원물 환산 박스 − (선별 환산 박스 + 손실) · 경고용이며 정산 확정은 막지 않음%s"
+                    .formatted(r.from(), r.to(), r.contiBoxes(), r.onlyIssues() ? " · 확인이 필요한 건만" : ""));
+            b.blank();
+            b.header("입고일", "회차", "회원", "원물 콘티", "원물 환산 박스", "선별 환산 박스", "손실", "차이", "상태", "정산", "비고");
+            for (var x : r.rows()) {
+                Row w = b.next();
+                b.cell(w, 0, x.date().toString(), b.text); b.num(w, 1, (long) x.seq(), b.num);
+                b.cell(w, 2, "%d. %s".formatted(x.memberNo(), x.memberName()), b.left);
+                b.num(w, 3, (long) x.rawConti(), b.num); b.num(w, 4, x.rawBoxes(), b.num); b.num(w, 5, x.sortedBoxes(), b.num);
+                b.num(w, 6, x.lossBoxes(), b.num); b.num(w, 7, "NO_RAW".equals(x.status()) ? null : x.diff(), b.num);
+                b.cell(w, 8, statusText(x.status()), b.text); b.cell(w, 9, x.settled() ? "정산" : "미정산", b.text); b.cell(w, 10, x.memo(), b.left);
+            }
+            b.blank();
+            b.note("입고일별 작목반 전체 합계 (차이는 일치·차이 건만 더함)");
+            b.header("입고일", "건수", "", "원물 콘티", "원물 환산 박스", "선별 환산 박스", "손실", "차이", "차이 건", "선별 대기", "원물 미입력");
+            for (var d : r.days()) {
+                Row w = b.next();
+                b.cell(w, 0, d.date().toString(), b.text); b.num(w, 1, (long) d.receipts(), b.num); b.cell(w, 2, "", b.text);
+                b.num(w, 3, d.rawConti(), b.num); b.num(w, 4, d.rawBoxes(), b.num); b.num(w, 5, d.sortedBoxes(), b.num);
+                b.num(w, 6, d.lossBoxes(), b.num); b.num(w, 7, d.diff(), b.num);
+                b.num(w, 8, (long) d.diffCount(), b.num); b.num(w, 9, (long) d.waitingCount(), b.num); b.num(w, 10, (long) d.noRawCount(), b.num);
+            }
+            return b.finish(11, new int[]{12, 8, 16, 12, 16, 16, 8, 8, 12, 10, 36});
+        } catch (IOException e) {
+            throw new IllegalStateException("엑셀을 만들지 못했습니다: " + e.getMessage(), e);
+        }
+    }
+
     public static byte[] byOutlet(ReportService.ByOutlet o) {
         try (Book b = new Book("출고처별 합계")) {
             b.title("출고처별 합계", 5);

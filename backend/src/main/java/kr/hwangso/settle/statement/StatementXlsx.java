@@ -47,6 +47,7 @@ public final class StatementXlsx {
             put(h, 0, "%d. %s".formatted(d.memberNo(), d.memberName()), boldStyle);
             put(h, 2, "입고일자 " + d.receiptDate(), boldStyle);
             put(h, 4, "정산일자 " + d.settleDate(), boldStyle);
+            if (d.intakeLine() != null) put(sh.createRow(r++), 0, d.intakeLine(), boldStyle);
             if (d.note() != null) put(sh.createRow(r++), 0, d.note(), redStyle);
             r++;
 
