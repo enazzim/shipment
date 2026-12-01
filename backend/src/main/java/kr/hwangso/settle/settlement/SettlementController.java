@@ -1,8 +1,13 @@
 package kr.hwangso.settle.settlement;
 
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +69,19 @@ public class SettlementController {
     public List<SettlementService.Transfer> transfers(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return service.transfers(date);
+    }
+
+    /** 이체 목록 엑셀(인터넷뱅킹 대량이체용). onlyPending 이면 이체 완료 표시된 건은 뺀다. */
+    @GetMapping("/transfers.xlsx")
+    public ResponseEntity<byte[]> transfersXlsx(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(defaultValue = "true") boolean onlyPending) {
+        byte[] bytes = TransferXlsx.build(date, service.transfers(date), onlyPending);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename("이체목록_%s.xlsx".formatted(date), StandardCharsets.UTF_8).build().toString())
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
     }
 
     @PostMapping("/transfers/mark-all")

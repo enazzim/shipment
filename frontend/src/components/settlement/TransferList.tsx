@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Api } from '../../api/client';
+import { transfersXlsxUrl, type Api } from '../../api/client';
 import type { TransferRow } from '../../domain/types';
 import { localToday } from '../../domain/date';
 import { won } from '../../domain/settlement';
@@ -40,6 +40,9 @@ export function TransferList({ api }: { api: Api }) {
         <label>정산일 <input type="date" aria-label="정산일" value={date} onChange={e => setDate(e.target.value)} /></label>
         <span className="summary">이체 {due.length}건 · 합계 <b>{won(total)}원</b> · 남은 {left.length}건 {won(leftTotal)}원</span>
         <button disabled={!due.length} onClick={() => void copy()}>이체 목록 복사</button>
+        {!api.demo && (due.length > 0
+          ? <a className="btn" href={transfersXlsxUrl(date, true)} download>이체 목록 엑셀(남은 건)</a>
+          : <button disabled>이체 목록 엑셀(남은 건)</button>)}
         <button disabled={!left.length} onClick={() => void run(async () => { const r = await api.markAllTransferred(date); setMsg(`${r.marked}건을 이체 완료로 표시했습니다.`); })}>전체 이체 완료</button>
       </div>
       <table className="form" aria-label="이체 목록">

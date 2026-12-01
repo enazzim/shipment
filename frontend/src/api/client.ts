@@ -194,6 +194,9 @@ export const reportXlsxUrl = {
   intake: (from: string, to: string, onlyIssues: boolean) => '/api/reports/intake.xlsx' + q({ from, to, onlyIssues }),
 };
 
+/** 이체 목록 엑셀 주소(인터넷뱅킹 대량이체용. onlyPending 이면 이체 완료 표시된 건은 뺀다) */
+export const transfersXlsxUrl = (date: string, onlyPending: boolean) => '/api/settlements/transfers.xlsx' + q({ date, onlyPending });
+
 /** 장부 엑셀 내려받기 주소 */
 export const ledgerXlsxUrl = {
   entries: (from: string, to: string, direction?: string, category?: string) => '/api/ledger/entries.xlsx' + q({ from, to, ...(direction ? { direction } : {}), ...(category ? { category } : {}) }),
