@@ -109,7 +109,13 @@ export function SettlementPage({ api }: { api: Api }) {
     select(receiptId); setSettleDate(date > today() ? date : today()); setTab('settle');
   };
 
-  const toggleAll = (on: boolean) => setChecked(on ? pending.map(p => p.receiptId) : []);
+  // 선별 결과가 없는 입고(선별 대기)는 정산할 수 없으므로 선택 대상이 아니다
+  const settleable = pending.filter(p => p.lines > 0);
+  const toggleAll = (on: boolean) => setChecked(on ? settleable.map(p => p.receiptId) : []);
+  const rawBadge = (p: PendingReceipt): { text: string; cls: string } | null =>
+    p.check === 'WAITING' ? { text: `선별 대기 · 원물 ${p.rawConti}콘티`, cls: 'msg' }
+    : p.check === 'DIFF' ? { text: `원물 차이 ${p.diff > 0 ? '+' : ''}${p.diff}박스`, cls: 'bad' }
+    : p.check === 'NO_RAW' ? { text: '원물 미입력', cls: 'msg' } : null;
 
   return (
     <section className="settle-page">
@@ -128,7 +134,7 @@ export function SettlementPage({ api }: { api: Api }) {
           <h2>미정산 입고 <small>{pending.length}건</small></h2>
           {pending.length > 0 && (
             <div className="toolbar">
-              <label className="check"><input type="checkbox" aria-label="전체 선택" checked={checked.length === pending.length}
+              <label className="check"><input type="checkbox" aria-label="전체 선택" checked={settleable.length > 0 && checked.length === settleable.length}
                 onChange={e => toggleAll(e.target.checked)} /> 전체 선택</label>
               <button disabled={!checked.length} onClick={() => setAsking('batch')}>선택 {checked.length}건 일괄 정산</button>
             </div>
@@ -136,10 +142,11 @@ export function SettlementPage({ api }: { api: Api }) {
           <ul className="pending">
             {pending.map(p => (
               <li key={p.receiptId} className={p.receiptId === selected ? 'on' : undefined}>
-                <input type="checkbox" aria-label={`${p.memberName} ${p.receiptDate} 선택`} checked={checked.includes(p.receiptId)}
+                <input type="checkbox" aria-label={`${p.memberName} ${p.receiptDate} 선택`} checked={checked.includes(p.receiptId)} disabled={p.lines === 0}
                   onChange={e => setChecked(e.target.checked ? [...checked, p.receiptId] : checked.filter(x => x !== p.receiptId))} />
                 <span className="pick" onClick={() => select(p.receiptId)}>
                   <b>{p.memberNo}. {p.memberName}</b> <span>{p.receiptDate}{p.seq > 1 ? ` (${p.seq}회차)` : ''}</span>
+                  {rawBadge(p) && <small className={rawBadge(p)!.cls} title={p.memo || undefined}> {rawBadge(p)!.text}</small>}
                 </span>
               </li>
             ))}
@@ -222,6 +229,7 @@ export function SettlementPage({ api }: { api: Api }) {
                 </label>
               )}
               {preview.warnings.map((w, i) => <p key={i} className="bad">{w}</p>)}
+              {(preview.notices ?? []).map((w, i) => <p key={`n${i}`} className="notice" role="note">참고: {w} (정산 확정은 할 수 있습니다)</p>)}
 
               {asking === 'one' && (
                 <div className="confirm-box" role="alertdialog">

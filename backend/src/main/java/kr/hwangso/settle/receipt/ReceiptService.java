@@ -32,7 +32,18 @@ public class ReceiptService {
         this.audit = audit;
     }
 
-    private record ReceiptHead(long id, long memberId, String status, int packingBoxes) {}
+    private record ReceiptHead(long id, long memberId, String status, int packingBoxes, int rawConti, int lossBoxes, String memo) {}
+
+    private static final String HEAD_COLS = "id, member_id, status, packing_boxes, raw_conti, loss_boxes, memo";
+
+    private static ReceiptHead headOf(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new ReceiptHead(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getString(7));
+    }
+
+    /** 원물 콘티 1개의 종이박스 환산값(설정 'raw.conti.boxes', 기본 2) */
+    public int rawContiBoxes() {
+        return RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES)));
+    }
 
     private record PrevHead(long id, long memberId, LocalDate date, int packingBoxes) {}
 
@@ -42,9 +53,9 @@ public class ReceiptService {
         master.outlets(false).forEach(o -> codeById.put(o.id(), o.code()));
 
         Map<Long, ReceiptHead> heads = new HashMap<>();
-        jdbc.sql("SELECT id, member_id, status, packing_boxes FROM receipt WHERE receipt_date = :d AND seq = :s")
+        jdbc.sql("SELECT " + HEAD_COLS + " FROM receipt WHERE receipt_date = :d AND seq = :s")
                 .param("d", date).param("s", seq)
-                .query((rs, i) -> new ReceiptHead(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4)))
+                .query((rs, i) -> headOf(rs))
                 .list().forEach(h -> heads.put(h.memberId(), h));
 
         Map<Long, Map<String, Integer>> qtyByReceipt = new HashMap<>();
@@ -86,9 +97,11 @@ public class ReceiptService {
                     h == null ? 0 : h.packingBoxes(),
                     h == null ? Map.of() : qtyByReceipt.getOrDefault(h.id(), Map.of()),
                     p == null ? null : p.date(), p == null ? 0 : p.packingBoxes(),
-                    p == null ? Map.of() : prevQty.getOrDefault(p.id(), Map.of())));
+                    p == null ? Map.of() : prevQty.getOrDefault(p.id(), Map.of()),
+                    h == null ? 0 : h.rawConti(), h == null ? 0 : h.lossBoxes(),
+                    h == null || h.memo() == null ? "" : h.memo()));
         }
-        return new ReceiptGrid(date, seq, outlets, rows);
+        return new ReceiptGrid(date, seq, outlets, rows, rawContiBoxes());
     }
 
     /** 기간 내 입고 현황(날짜·회차별 회원 수, 정산 끝난 수, 환산 박스). 빠진 날을 알아보는 용도. */
@@ -134,18 +147,22 @@ public class ReceiptService {
         if (req.rows() == null) return;
 
         for (ReceiptGrid.SaveRow row : req.rows()) {
-            Optional<ReceiptHead> existing = jdbc.sql("""
-                    SELECT id, member_id, status, packing_boxes FROM receipt
+            Optional<ReceiptHead> existing = jdbc.sql("SELECT " + HEAD_COLS + """
+                      FROM receipt
                      WHERE member_id = :m AND receipt_date = :d AND seq = :s
                     """).param("m", row.memberId()).param("d", req.date()).param("s", req.seq())
-                    .query((rs, i) -> new ReceiptHead(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4)))
+                    .query((rs, i) -> headOf(rs))
                     .optional();
 
             Map<String, Integer> stored = existing.map(h -> storedLines(h.id())).orElseGet(LinkedHashMap::new);
             int storedPacking = existing.map(ReceiptHead::packingBoxes).orElse(0);
+            int storedRaw = existing.map(ReceiptHead::rawConti).orElse(0);
+            int storedLoss = existing.map(ReceiptHead::lossBoxes).orElse(0);
+            String storedMemo = ReceiptRules.cleanMemo(existing.map(ReceiptHead::memo).orElse(null));
 
             if (existing.isPresent() && "SETTLED".equals(existing.get().status())) {
-                if (!ReceiptRules.sameOverRequested(stored, storedPacking, row)) {
+                if (!ReceiptRules.sameOverRequested(stored, storedPacking, row)
+                        || !ReceiptRules.sameRaw(storedRaw, storedLoss, storedMemo, row)) {
                     throw new IllegalArgumentException("%s 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요"
                             .formatted(active.get(row.memberId())));
                 }
@@ -159,11 +176,14 @@ public class ReceiptService {
                 row.qty().forEach((code, n) -> { if (n != null && n > 0) after.put(code, n); else after.remove(code); });
             }
             int afterPacking = row.packingBoxes();
-            String before = ReceiptRules.describe(stored, storedPacking);
-            String now = ReceiptRules.describe(after, afterPacking);
+            int afterRaw = row.rawConti() == null ? storedRaw : row.rawConti();
+            int afterLoss = row.lossBoxes() == null ? storedLoss : row.lossBoxes();
+            String afterMemo = row.memo() == null ? storedMemo : ReceiptRules.cleanMemo(row.memo());
+            String before = ReceiptRules.describe(stored, storedPacking, storedRaw, storedLoss, storedMemo);
+            String now = ReceiptRules.describe(after, afterPacking, afterRaw, afterLoss, afterMemo);
             if (existing.isPresent() && before.equals(now)) continue;     // 바뀐 것이 없으면 건드리지 않는다
 
-            boolean becomesEmpty = afterPacking == 0 && after.isEmpty();
+            boolean becomesEmpty = afterPacking == 0 && after.isEmpty() && afterRaw == 0 && afterLoss == 0 && afterMemo.isEmpty();
             if (becomesEmpty) {
                 long id = existing.orElseThrow().id();
                 jdbc.sql("DELETE FROM receipt WHERE id = :id").param("id", id).update();
@@ -174,13 +194,16 @@ public class ReceiptService {
             long receiptId;
             if (existing.isPresent()) {
                 receiptId = existing.get().id();
-                if (storedPacking != afterPacking) {
-                    jdbc.sql("UPDATE receipt SET packing_boxes = :p WHERE id = :id").param("p", afterPacking).param("id", receiptId).update();
+                if (storedPacking != afterPacking || storedRaw != afterRaw || storedLoss != afterLoss || !storedMemo.equals(afterMemo)) {
+                    jdbc.sql("UPDATE receipt SET packing_boxes = :p, raw_conti = :rc, loss_boxes = :lb, memo = :memo WHERE id = :id")
+                            .param("p", afterPacking).param("rc", afterRaw).param("lb", afterLoss)
+                            .param("memo", afterMemo.isEmpty() ? null : afterMemo).param("id", receiptId).update();
                 }
             } else {
                 var kh = new GeneratedKeyHolder();
-                jdbc.sql("INSERT INTO receipt (member_id, receipt_date, seq, packing_boxes) VALUES (:m, :d, :s, :p)")
-                        .param("m", row.memberId()).param("d", req.date()).param("s", req.seq()).param("p", afterPacking).update(kh);
+                jdbc.sql("INSERT INTO receipt (member_id, receipt_date, seq, packing_boxes, raw_conti, loss_boxes, memo) VALUES (:m, :d, :s, :p, :rc, :lb, :memo)")
+                        .param("m", row.memberId()).param("d", req.date()).param("s", req.seq()).param("p", afterPacking)
+                        .param("rc", afterRaw).param("lb", afterLoss).param("memo", afterMemo.isEmpty() ? null : afterMemo).update(kh);
                 receiptId = kh.getKey().longValue();
             }
             if (row.qty() != null) {

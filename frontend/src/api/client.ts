@@ -19,7 +19,7 @@ import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type 
 import {
   checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
 } from '../domain/settlementFlow';
-import { DEFAULT_CHECK, isEmptyRow, sameOverRequested, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
+import { DEFAULT_CHECK, DEFAULT_CONTI_BOXES, cleanMemo, isEmptyRow, rawCheck, rawWarning, sameOverRequested, sameRaw, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
 import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft, validateWindowDays } from '../domain/master';
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
@@ -79,7 +79,7 @@ export interface Api {
   createIssuer(i: IssuerInput): Promise<{ id: number }>;
   updateIssuer(id: number, i: IssuerInput): Promise<void>;
   grid(date: string, seq: number): Promise<ReceiptGrid>;
-  saveGrid(date: string, seq: number, rows: Pick<GridRow, 'memberId' | 'packingBoxes' | 'qty'>[]): Promise<ReceiptGrid>;
+  saveGrid(date: string, seq: number, rows: (Pick<GridRow, 'memberId' | 'packingBoxes' | 'qty'> & Partial<Pick<GridRow, 'rawConti' | 'lossBoxes' | 'memo'>>)[]): Promise<ReceiptGrid>;
   /** 최근 입력 현황(날짜·회차별 회원 수·환산 박스) */
   receiptSummary(from: string, to: string): Promise<ReceiptDay[]>;
   weekly(date: string): Promise<{ weekStart: string; prices: Record<string, number> }>;
@@ -350,14 +350,14 @@ const MARKETS: Market[] = ['대구', '서울', '진주', '대전', '부산'].map
 const weekStart = weekStartTuesday;   // 주간 시세는 화요일에 시작
 
 function demoApi(): Api {
-  type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED' };
+  type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED'; raw: number; loss: number; memo: string };
   let seqId = 1;
   const receipts: Rec[] = [];
   const weekly = new Map<string, Record<string, number>>();
   const auctions: Auction[] = [];
 
   // 예시 데이터: 기존 정산서(입고 10/30) 재현
-  receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN' });
+  receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN', raw: 9, loss: 0, memo: '' });   // 원물 9콘티 = 18박스 = 이마트 14 + 쿠팡 2콘티(4)
   weekly.set(weekStart('2026-10-30'), { EMART: 19000, CP1: 15000, CP2: 13500 });
 
   const toRow = (m: Member, date: string, seq: number): GridRow => {
@@ -368,7 +368,8 @@ function demoApi(): Api {
       .sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq)[0];
     return { memberId: m.id, memberNo: m.memberNo, name: m.name, receiptId: r?.id ?? null, status: r?.status ?? null,
       packingBoxes: r?.packing ?? 0, qty: r ? { ...r.qty } : {},
-      prevDate: prev?.date ?? null, prevPacking: prev?.packing ?? 0, prevQty: prev ? { ...prev.qty } : {} };
+      prevDate: prev?.date ?? null, prevPacking: prev?.packing ?? 0, prevQty: prev ? { ...prev.qty } : {},
+      rawConti: r?.raw ?? 0, lossBoxes: r?.loss ?? 0, memo: r?.memo ?? '' };
   };
 
   // 회원 데모 상태(서버와 같은 규칙: 번호 중복·상태 검사·회비 월·재가입 시 번호 복원)
@@ -490,6 +491,7 @@ function demoApi(): Api {
     if (!r) throw new Error(`입고를 찾을 수 없습니다: ${req.receiptId}`);
     const m = MEMBERS.find(x => x.id === r.memberId)!;
     const settleDate = checkSettleDate(req.settleDate, r.date, localToday());
+    if (!OUTLETS.some(o => r.qty[o.code])) throw new Error('아직 선별 결과가 없는 입고입니다(선별 대기). 입고 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요');
     const rOutlets = Object.fromEntries(OUTLETS.filter(o => r.qty[o.code]).map(o => [o.code, o]));
     checkOverrides(req.priceOverrides, rOutlets);
     checkExclusions(req.commissionExcludedCodes, rOutlets);
@@ -498,6 +500,9 @@ function demoApi(): Api {
     const wk = weekly.get(weekStart(r.date)) ?? {};
     const to = addDays(r.date, settingsState.avgPriceWindowDays);   // 기준정보의 평균 시세 기간(서버와 같음)
     const warnings: string[] = [];
+    const sortedBoxes = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
+    const rawNote = rawWarning(r.raw, rawCheck(r.raw, DEFAULT_CONTI_BOXES, sortedBoxes, r.loss));
+    const notices: string[] = rawNote ? [rawNote] : [];   // 참고용 — 확정을 막지 않는다
     const appliedPrices: Record<string, number> = {};
     const priceSource: Record<string, string> = {};
     const lines = OUTLETS.filter(o => r.qty[o.code]).map(o => {
@@ -540,7 +545,7 @@ function demoApi(): Api {
     const prevConfirmed = prev?.status === 'CONFIRMED' ? prev : undefined;
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
     return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
-      settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings,
+      settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
@@ -782,7 +787,7 @@ function demoApi(): Api {
       Object.assign(x, { name, representative: i.representative?.trim() || null, address: i.address?.trim() || null, phone: i.phone?.trim() || null });
       if (wantDefault && !x.isDefault) issuerRows.forEach(v => { v.isDefault = v.id === id; });
     },
-    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)) }),
+    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)), rawContiBoxes: DEFAULT_CONTI_BOXES }),
     // 서버와 같은 규칙: 먼저 전체를 검증(하나라도 틀리면 아무것도 저장 안 함), 요청에 든 출고처만 반영, 정산된 입고는 거부
     saveGrid: async (date, seq, rows) => {
       const info = Object.fromEntries(OUTLETS.map(o => [o.code, { name: o.name, active: o.active }]));
@@ -792,15 +797,17 @@ function demoApi(): Api {
         const idx = receipts.findIndex(x => x.memberId === row.memberId && x.date === date && x.seq === seq);
         const cur = idx >= 0 ? receipts[idx] : undefined;
         if (cur?.status === 'SETTLED') {
-          if (!sameOverRequested(cur.qty, cur.packing, row)) throw new Error(`${names.get(row.memberId)} 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
+          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameRaw(cur.raw, cur.loss, cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
           continue;
         }
         if (!cur && isEmptyRow(row)) continue;
         const after: Record<string, number> = { ...(cur?.qty ?? {}) };
         for (const [code, n] of Object.entries(row.qty ?? {})) { if (n && n > 0) after[code] = n; else delete after[code]; }
-        if (row.packingBoxes === 0 && Object.keys(after).length === 0) { if (cur) receipts.splice(idx, 1); continue; }
-        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; }
-        else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN' });
+        const raw = row.rawConti ?? cur?.raw ?? 0, loss = row.lossBoxes ?? cur?.loss ?? 0;
+        const memo = row.memo == null ? (cur?.memo ?? '') : cleanMemo(row.memo);
+        if (row.packingBoxes === 0 && Object.keys(after).length === 0 && raw === 0 && loss === 0 && !memo) { if (cur) receipts.splice(idx, 1); continue; }
+        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; cur.raw = raw; cur.loss = loss; cur.memo = memo; }
+        else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN', raw, loss, memo });
       }
       return api.grid(date, seq);
     },
@@ -865,8 +872,10 @@ function demoApi(): Api {
     },
     pending: async () => receipts.filter(r => r.status === 'OPEN').map(r => {
       const m = MEMBERS.find(x => x.id === r.memberId)!;
+      const sorted = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
+      const c = rawCheck(r.raw, DEFAULT_CONTI_BOXES, sorted, r.loss);
       return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq,
-        lines: Object.keys(r.qty).length };
+        lines: Object.keys(r.qty).length, rawConti: r.raw, rawBoxes: c.rawBoxes, sortedBoxes: sorted, lossBoxes: r.loss, diff: c.diff, check: c.status, memo: r.memo };
     }),
     preview: async req => previewDemo(req),
     confirm: async req => ({ settlementId: confirmDemo(req) }),

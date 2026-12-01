@@ -9,6 +9,8 @@ import java.util.TreeMap;
 public final class ReceiptRules {
 
     public static final int MAX_SEQ = 5;
+    /** 비고 최대 길이(receipt.memo 컬럼 길이) */
+    public static final int MAX_MEMO = 200;
 
     public record OutletInfo(String name, boolean active) {}
 
@@ -39,6 +41,15 @@ public final class ReceiptRules {
             if (row.packingBoxes() < 0 || row.packingBoxes() > maxQty) {
                 throw new IllegalArgumentException("%s 님 종이박스는 0 이상 %,d 이하로 입력해 주세요".formatted(who, maxQty));
             }
+            if (row.rawConti() != null && (row.rawConti() < 0 || row.rawConti() > maxQty)) {
+                throw new IllegalArgumentException("%s 님 원물 콘티는 0 이상 %,d 이하로 입력해 주세요".formatted(who, maxQty));
+            }
+            if (row.lossBoxes() != null && (row.lossBoxes() < 0 || row.lossBoxes() > maxQty)) {
+                throw new IllegalArgumentException("%s 님 선별 손실은 0 이상 %,d 이하로 입력해 주세요".formatted(who, maxQty));
+            }
+            if (row.memo() != null && row.memo().strip().length() > MAX_MEMO) {
+                throw new IllegalArgumentException("%s 님 비고는 %d자 이하로 입력해 주세요".formatted(who, MAX_MEMO));
+            }
             if (row.qty() == null) continue;
             for (var e : row.qty().entrySet()) {
                 OutletInfo o = outlets.get(e.getKey());
@@ -57,6 +68,9 @@ public final class ReceiptRules {
     /** 요청 한 줄이 비어 있는지(종이박스 0, 수량 모두 0 또는 없음) */
     public static boolean isEmpty(ReceiptGrid.SaveRow row) {
         return row.packingBoxes() == 0
+                && (row.rawConti() == null || row.rawConti() == 0)
+                && (row.lossBoxes() == null || row.lossBoxes() == 0)
+                && (row.memo() == null || row.memo().isBlank())
                 && (row.qty() == null || row.qty().values().stream().allMatch(v -> v == null || v == 0));
     }
 
@@ -72,6 +86,28 @@ public final class ReceiptRules {
             if (stored.getOrDefault(e.getKey(), 0) != want) return false;
         }
         return true;
+    }
+
+    /** 비고 정리: 앞뒤 공백 제거, 없으면 빈 문자열 */
+    public static String cleanMemo(String memo) {
+        return memo == null ? "" : memo.strip();
+    }
+
+    /** 원물·손실·비고가 저장된 값과 같은지(요청에 값이 없으면 바꾸지 않는 것이므로 같은 것으로 본다). 정산된 입고를 몰래 바꾸는 시도를 잡아낸다. */
+    public static boolean sameRaw(int storedRaw, int storedLoss, String storedMemo, ReceiptGrid.SaveRow row) {
+        if (row.rawConti() != null && row.rawConti() != storedRaw) return false;
+        if (row.lossBoxes() != null && row.lossBoxes() != storedLoss) return false;
+        return row.memo() == null || cleanMemo(row.memo()).equals(cleanMemo(storedMemo));
+    }
+
+    /** 변경 이력용 문구 — 원물·손실·비고가 없으면 인자 2개 형식과 똑같다. 예: "CP2=2,EMART=14,원물=10,종이박스=1" */
+    public static String describe(Map<String, Integer> qty, int packing, int rawConti, int lossBoxes, String memo) {
+        StringBuilder sb = new StringBuilder(describe(qty, packing));
+        if (rawConti > 0) { if (!sb.isEmpty()) sb.append(','); sb.append("원물=").append(rawConti); }
+        if (lossBoxes > 0) { if (!sb.isEmpty()) sb.append(','); sb.append("손실=").append(lossBoxes); }
+        String m = cleanMemo(memo);
+        if (!m.isEmpty()) { if (!sb.isEmpty()) sb.append(','); sb.append("비고=").append(m); }
+        return sb.toString();
     }
 
     /** 변경 이력용 문구. 코드 순으로 정렬해 같은 내용은 항상 같은 문자열이 된다. 예: "CP2=2,EMART=14,종이박스=1" */

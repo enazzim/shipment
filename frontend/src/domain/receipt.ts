@@ -8,7 +8,16 @@ export const LIMIT_MAX_QTY = 100_000;
 
 // ───────────── 저장 요청 검증(서버 ReceiptRules.validate 와 같다) ─────────────
 
-export interface SaveRowIn { memberId: number; packingBoxes: number; qty?: Record<string, number | null> | null }
+/** 비고 최대 길이(서버 ReceiptRules.MAX_MEMO) */
+export const MAX_MEMO = 200;
+/** 원물 콘티 1개의 종이박스 환산 기본값(서버 RawCheckRules.DEFAULT_CONTI_BOXES) */
+export const DEFAULT_CONTI_BOXES = 2;
+
+/** rawConti·lossBoxes·memo 가 없거나 null 이면 저장된 값을 그대로 둔다(비고를 지우려면 빈 문자열) */
+export interface SaveRowIn {
+  memberId: number; packingBoxes: number; qty?: Record<string, number | null> | null;
+  rawConti?: number | null; lossBoxes?: number | null; memo?: string | null;
+}
 export interface SaveReqIn { date?: string | null; seq: number; rows?: SaveRowIn[] | null }
 export interface OutletInfo { name: string; active: boolean }
 
@@ -27,6 +36,13 @@ export function validateSave(req: SaveReqIn, outlets: Record<string, OutletInfo>
     if (!Number.isInteger(row.packingBoxes) || row.packingBoxes < 0 || row.packingBoxes > maxQty) {
       throw new Error(`${who} 님 종이박스는 0 이상 ${fmt(maxQty)} 이하로 입력해 주세요`);
     }
+    if (row.rawConti != null && (!Number.isInteger(row.rawConti) || row.rawConti < 0 || row.rawConti > maxQty)) {
+      throw new Error(`${who} 님 원물 콘티는 0 이상 ${fmt(maxQty)} 이하로 입력해 주세요`);
+    }
+    if (row.lossBoxes != null && (!Number.isInteger(row.lossBoxes) || row.lossBoxes < 0 || row.lossBoxes > maxQty)) {
+      throw new Error(`${who} 님 선별 손실은 0 이상 ${fmt(maxQty)} 이하로 입력해 주세요`);
+    }
+    if (row.memo != null && row.memo.trim().length > MAX_MEMO) throw new Error(`${who} 님 비고는 ${MAX_MEMO}자 이하로 입력해 주세요`);
     for (const [code, v] of Object.entries(row.qty ?? {})) {
       const o = outlets[code];
       if (!o) throw new Error(`알 수 없는 출고처: ${code}`);
@@ -38,7 +54,46 @@ export function validateSave(req: SaveReqIn, outlets: Record<string, OutletInfo>
 }
 
 export const isEmptyRow = (row: SaveRowIn): boolean =>
-  row.packingBoxes === 0 && Object.values(row.qty ?? {}).every(v => !v);
+  row.packingBoxes === 0 && !row.rawConti && !row.lossBoxes && !(row.memo ?? '').trim()
+  && Object.values(row.qty ?? {}).every(v => !v);
+
+export const cleanMemo = (memo: string | null | undefined): string => (memo ?? '').trim();
+
+/** 원물·손실·비고가 저장된 값과 같은지(값이 없으면 바꾸지 않는 것). 서버 ReceiptRules.sameRaw 와 같다 */
+export function sameRaw(storedRaw: number, storedLoss: number, storedMemo: string | null | undefined, row: SaveRowIn): boolean {
+  if (row.rawConti != null && row.rawConti !== storedRaw) return false;
+  if (row.lossBoxes != null && row.lossBoxes !== storedLoss) return false;
+  return row.memo == null || cleanMemo(row.memo) === cleanMemo(storedMemo);
+}
+
+// ───────────── 원물·선별 수량 대조(서버 RawCheckRules 와 같다) ─────────────
+
+export type RawStatus = 'EMPTY' | 'WAITING' | 'NO_RAW' | 'MATCH' | 'DIFF';
+
+export interface RawCheck { status: RawStatus; rawBoxes: number; sortedBoxes: number; lossBoxes: number; diff: number }
+
+/**
+ * 차이 = 원물 환산 박스(원물 콘티 × 콘티당 박스) − (선별 환산 박스 + 손실). 경고용이며 정산 확정은 막지 않는다.
+ * 선별 환산 박스는 출고처별 입력 수량 × 환산값(이마트 콘티 1, 쿠팡 콘티 2, 공판장 박스 1)의 합이다.
+ */
+export function rawCheck(rawConti: number, contiBoxes: number, sortedBoxes: number, lossBoxes: number): RawCheck {
+  const rawBoxes = rawConti * contiBoxes;
+  const diff = rawBoxes - (sortedBoxes + lossBoxes);
+  const hasSorted = sortedBoxes > 0;
+  let status: RawStatus;
+  if (rawConti === 0 && !hasSorted && lossBoxes === 0) status = 'EMPTY';
+  else if (rawConti > 0 && !hasSorted && lossBoxes === 0) status = 'WAITING';
+  else if (rawConti === 0) status = 'NO_RAW';
+  else status = diff === 0 ? 'MATCH' : 'DIFF';
+  return { status, rawBoxes, sortedBoxes, lossBoxes, diff: status === 'NO_RAW' ? 0 : diff };
+}
+
+/** 정산 화면·대조 표에 그대로 보여 주는 문구. 차이가 없으면 null */
+export function rawWarning(rawConti: number, r: RawCheck): string | null {
+  if (r.status !== 'DIFF') return null;
+  const how = r.diff > 0 ? `선별 결과가 ${r.diff}박스 모자랍니다` : `선별 결과가 원물보다 ${-r.diff}박스 많습니다`;
+  return `원물 ${rawConti}콘티(${r.rawBoxes}박스) − 선별 ${r.sortedBoxes}박스 − 손실 ${r.lossBoxes}박스 = 차이 ${r.diff}박스: ${how}. 비고에 사유를 남겨 두면 좋습니다.`;
+}
 
 /** 요청에 든 출고처 범위에서 저장된 값과 같은지(정산이 끝난 입고를 몰래 바꾸는 시도를 잡는다) */
 export function sameOverRequested(stored: Record<string, number>, storedPacking: number, row: SaveRowIn): boolean {

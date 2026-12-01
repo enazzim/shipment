@@ -5,10 +5,12 @@ import { ExcelGrid } from '../components/ExcelGrid';
 import type { CellFlag, GridColumn } from '../components/ExcelGrid';
 import { addDays, localToday as today } from '../domain/date';
 import { errorMessage } from '../domain/member';
-import { DEFAULT_CHECK, MAX_SEQ, autoPacking, convertedBoxes, findSuspects, type CheckRules, type Suspect } from '../domain/receipt';
+import { DEFAULT_CHECK, MAX_MEMO, MAX_SEQ, autoPacking, convertedBoxes, findSuspects, rawCheck, rawWarning, type CheckRules, type Suspect } from '../domain/receipt';
 import { won } from '../domain/settlement';
 
 const PACK = '__PACK__';
+const RAW = '__RAW__';
+const LOSS = '__LOSS__';
 const SEQS = Array.from({ length: MAX_SEQ }, (_, i) => i + 1);
 
 interface Props {
@@ -22,7 +24,8 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   const [date, setDate] = useState(today());
   const [seq, setSeq] = useState(1);
   const [grid, setGrid] = useState<ReceiptGrid | null>(null);
-  const [values, setValues] = useState<number[][]>([]);
+  const [values, setValues] = useState<number[][]>([]);   // [출고처…, 종이박스, 원물 콘티, 선별 손실]
+  const [memos, setMemos] = useState<string[]>([]);          // 행마다 비고
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -38,7 +41,8 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   const load = useCallback(async () => {
     const g = await api.grid(date, seq);
     setGrid(g);
-    setValues(g.rows.map(r => [...g.outlets.map(o => r.qty[o.code] ?? 0), r.packingBoxes]));
+    setValues(g.rows.map(r => [...g.outlets.map(o => r.qty[o.code] ?? 0), r.packingBoxes, r.rawConti, r.lossBoxes]));
+    setMemos(g.rows.map(r => r.memo ?? ''));
     setDirty(false);
     setErr('');
   }, [api, date, seq]);
@@ -68,10 +72,15 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     ...grid.outlets.map(o => ({ key: o.code, label: o.name, sub: o.boxesPerUnit > 1 ? `${o.unitLabel}×${o.boxesPerUnit}` : o.unitLabel,
       group: o.group })),
     { key: PACK, label: '종이박스', sub: '박스비 박스 수', group: 'PACK' },
+    { key: RAW, label: '원물 콘티', sub: `선별 전 · ×${grid.rawContiBoxes}박스`, group: 'RAW' },
+    { key: LOSS, label: '선별 손실', sub: '폐기·불량 박스', group: 'LOSS' },
   ] : [], [grid]);
 
   // ───── 전일 대비 이상값 ─────
-  const colKey = useCallback((c: number) => (grid && c < grid.outlets.length ? grid.outlets[c].code : PACK), [grid]);
+  const colKey = useCallback((c: number) => {
+    const n = grid?.outlets.length ?? 0;
+    return grid && c < n ? grid.outlets[c].code : c === n ? PACK : c === n + 1 ? RAW : LOSS;
+  }, [grid]);
   const suspects: Suspect[] = useMemo(() => grid ? findSuspects({
     values,
     prevValues: grid.rows.map(r => (r.prevDate ? [...grid.outlets.map(o => r.prevQty[o.code] ?? 0), r.prevPacking] : null)),
@@ -97,7 +106,10 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     return m;
   }, [values, suspects, acks, keyOf]);
 
-  const colLabel = (c: number) => (c < (grid?.outlets.length ?? 0) ? grid!.outlets[c].name : '종이박스');
+  const colLabel = (c: number) => {
+    const n = grid?.outlets.length ?? 0;
+    return c < n ? grid!.outlets[c].name : c === n ? '종이박스' : c === n + 1 ? '원물 콘티' : '선별 손실';
+  };
   const jumpTo = (s: Suspect) => { jumpCount.current += 1; setJump({ r: s.r, c: s.c, n: jumpCount.current }); };
 
   const save = useCallback(async () => {
@@ -115,6 +127,9 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     const rows = grid.rows.map((r, i) => ({
       memberId: r.memberId,
       packingBoxes: values[i][grid.outlets.length],
+      rawConti: values[i][grid.outlets.length + 1] || 0,
+      lossBoxes: values[i][grid.outlets.length + 2] || 0,
+      memo: memos[i] ?? '',
       qty: Object.fromEntries(grid.outlets.map((o, c) => [o.code, values[i][c]])),
     }));
     setSaving(true); setErr('');
@@ -130,7 +145,7 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     } finally {
       setSaving(false);
     }
-  }, [api, grid, values, date, seq, saving, suspects, acks, keyOf]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, grid, values, memos, date, seq, saving, suspects, acks, keyOf]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -150,6 +165,14 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   const enteredMembers = values.filter(row => row.some(v => v > 0)).length;
   const totalBoxes = values.reduce((s, row) => s + rowTotal(row), 0);
   const future = date > today();
+  // 원물·선별 대조(경고용, 저장·정산 확정은 막지 않는다): 차이 = 원물 콘티×환산 − (선별 환산 박스 + 손실)
+  const nOut = grid.outlets.length;
+  const checks = values.map(vals => rawCheck(vals[nOut + 1] || 0, grid.rawContiBoxes, rowTotal(vals), vals[nOut + 2] || 0));
+  const diffCount = checks.filter(c => c.status === 'DIFF').length;
+  const waitingCount = checks.filter(c => c.status === 'WAITING').length;
+  const rawRows = checks.map((c, i) => ({ c, i })).filter(x => x.c.status !== 'EMPTY');
+  const totalRawConti = values.reduce((t, vals) => t + (vals[nOut + 1] || 0), 0);
+  const statusText = (st: string) => st === 'MATCH' ? '일치' : st === 'DIFF' ? '차이 있음' : st === 'WAITING' ? '선별 대기' : '원물 미입력';
 
   return (
     <section>
@@ -176,7 +199,9 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
       </div>
 
       <p className="summary" role="status">
-        입력한 회원 <b>{enteredMembers}</b>명 · 환산 박스 합계 <b>{won(totalBoxes)}</b>
+        입력한 회원 <b>{enteredMembers}</b>명 · 원물 <b>{won(totalRawConti)}</b>콘티({won(totalRawConti * grid.rawContiBoxes)}박스) · 선별 환산 박스 합계 <b>{won(totalBoxes)}</b>
+        {diffCount > 0 && <span className="bad"> · 원물과 차이 나는 건 <b>{diffCount}</b>건</span>}
+        {waitingCount > 0 && <span className="msg"> · 선별 대기 <b>{waitingCount}</b>건</span>}
         {unacked.length > 0 && <span className="bad"> · 확인할 칸 <b>{unacked.length}</b>곳</span>}
       </p>
       {suspects.length > 0 && (
@@ -212,6 +237,42 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
         onNotice={m => setMsg(m)}
         jumpTo={jump}
       />
+
+      <div className="rawcheck">
+        <h3>원물·선별 대조 <small>원물 1콘티 = {grid.rawContiBoxes}박스 · 차이 = 원물 환산 박스 − (선별 환산 박스 + 손실) · 경고만 하며 저장·정산은 막지 않습니다</small></h3>
+        {rawRows.length === 0
+          ? <p className="hint">원물 콘티나 선별 결과를 입력하면 여기에 원물과 선별 수량의 차이가 나타납니다.</p>
+          : (
+            <table className="list rawtable">
+              <thead><tr><th>회원</th><th>원물 콘티</th><th>원물 환산 박스</th><th>선별 환산 박스</th><th>손실</th><th>차이</th><th>상태</th><th>비고 (잔량·사유)</th></tr></thead>
+              <tbody>
+                {rawRows.map(({ c, i }) => {
+                  const r = grid.rows[i];
+                  const warn = rawWarning(values[i][nOut + 1] || 0, c);
+                  return (
+                    <tr key={r.memberId} className={c.status === 'DIFF' ? 'diff' : c.status === 'WAITING' ? 'wait' : undefined} title={warn ?? undefined}>
+                      <td>{r.memberNo}. {r.name}</td>
+                      <td>{won(values[i][nOut + 1] || 0)}</td>
+                      <td>{won(c.rawBoxes)}</td>
+                      <td>{won(c.sortedBoxes)}</td>
+                      <td>{won(c.lossBoxes)}</td>
+                      <td className="d">{c.status === 'NO_RAW' ? '-' : c.diff > 0 ? `+${won(c.diff)}` : won(c.diff)}</td>
+                      <td className="st">{statusText(c.status)}</td>
+                      <td className="memo">
+                        <input type="text" value={memos[i] ?? ''} maxLength={MAX_MEMO} disabled={r.status === 'SETTLED'}
+                          placeholder={c.status === 'DIFF' ? '예) 1특 잔량 14개 다음 입고분과 합침' : ''}
+                          aria-label={`${r.name} 비고`}
+                          onChange={e => { const v = e.target.value; setMemos(m => m.map((x, k) => (k === i ? v : x))); setDirty(true); }} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        <p className="hint">원물 입고는 <b>콘티 수</b>로 입력합니다(콘티 1개 = {grid.rawContiBoxes}박스). 선별 전에는 원물 콘티만 입력해 두고, 선별이 끝나면 출고처별 수량을 입력하세요.
+          원물만 있는 입고는 <b>선별 대기</b>이며 정산 목록에서 정산할 수 없습니다. 20개에 못 미치는 잔량은 비고에 개수를 적어 두세요.</p>
+      </div>
     </section>
   );
 }

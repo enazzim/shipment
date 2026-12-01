@@ -131,6 +131,12 @@ export interface GridRow {
   prevDate: string | null;
   prevPacking: number;
   prevQty: Record<string, number>;
+  /** 원물 입고: 회원이 가져온 원물 콘티 수(선별 전). 환산 박스 = rawConti × ReceiptGrid.rawContiBoxes */
+  rawConti: number;
+  /** 선별 손실(폐기·불량) 박스. 선별비 대상이 아니다 */
+  lossBoxes: number;
+  /** 비고(잔량·"박스가 모자라 누구에게 받았다" 등) */
+  memo: string;
 }
 
 /** 최근 입력 현황 한 줄: 같은 날짜·회차의 입고 묶음 */
@@ -147,6 +153,8 @@ export interface ReceiptGrid {
   seq: number;
   outlets: Outlet[];
   rows: GridRow[];
+  /** 원물 콘티 1개의 종이박스 환산값(기준 설정, 기본 2) */
+  rawContiBoxes: number;
 }
 
 export type DeductionType =
@@ -202,8 +210,16 @@ export interface SettlementInput {
 
 export interface PendingReceipt {
   receiptId: number; memberId: number; memberNo: number; memberName: string;
-  receiptDate: string; seq: number; lines: number;
+  receiptDate: string; seq: number;
+  /** 선별 결과(출고처) 줄 수. 0 이면 선별 대기 — 정산할 수 없다 */
+  lines: number;
+  /** 원물 대조(참고용, 확정은 막지 않는다). check: EMPTY / WAITING / NO_RAW / MATCH / DIFF */
+  rawConti: number; rawBoxes: number; sortedBoxes: number; lossBoxes: number; diff: number;
+  check: RawCheckStatus;
+  memo: string;
 }
+
+export type RawCheckStatus = 'EMPTY' | 'WAITING' | 'NO_RAW' | 'MATCH' | 'DIFF';
 
 /** 이 입고의 앞선 확정 정산. 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
 export interface PreviousSettlement {
@@ -223,6 +239,8 @@ export interface Preview {
   receiptDate: string; settleDate: string;
   appliedPrices: Record<string, number>; priceSource: Record<string, string>;
   result: SettlementResult; rates: RateSnapshot; warnings: string[];
+  /** 참고용 안내(원물·선별 수량 차이 등). warnings 와 달리 정산 확정을 막지 않는다 */
+  notices?: string[];
   previous?: PreviousSettlement | null;
 }
 

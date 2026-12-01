@@ -280,3 +280,19 @@ header .logout { margin-left: auto; }
 .help-page li { margin: .25rem 0; }
 .help-note { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 6px; padding: .5rem .8rem; margin: .5rem 0; }
 @media (max-width: 700px) { .pagebar { padding: .35rem .75rem 0; } }
+
+/* 원물 입고(v1.3): 입고 그리드의 원물·손실 열, 원물·선별 대조 표 */
+.xgrid thead th.g-RAW { background: #dcf3e4; }
+.xgrid thead th.g-LOSS { background: #f3e1e1; }
+.rawcheck { margin-top: 1rem; }
+.rawcheck h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.rawcheck h3 small { font-weight: 400; color: var(--muted); }
+table.rawtable td:first-child { text-align: left; white-space: nowrap; }
+table.rawtable td.memo { text-align: left; }
+table.rawtable td.memo input { width: 22rem; max-width: 40vw; }
+table.rawtable tr.diff td { background: #fff1f0; }
+table.rawtable tr.diff td.d { color: var(--warn); font-weight: 700; }
+table.rawtable tr.wait td { background: #fffbe6; }
+table.rawtable td.st { text-align: left; white-space: nowrap; }
+
+.notice { color: #8a5a00; background: #fff8e1; border: 1px solid #f0d58a; border-radius: 4px; padding: .3rem .5rem; margin: .3rem 0; }

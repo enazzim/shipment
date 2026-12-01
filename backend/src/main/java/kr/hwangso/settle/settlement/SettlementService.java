@@ -7,6 +7,7 @@ import kr.hwangso.settle.master.Outlet;
 import kr.hwangso.settle.member.Member;
 import kr.hwangso.settle.member.MemberRepository;
 import kr.hwangso.settle.price.PriceService;
+import kr.hwangso.settle.receipt.RawCheckRules;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
@@ -66,21 +67,40 @@ public class SettlementService {
 
     public record Preview(long receiptId, long memberId, String memberName, int memberNo, LocalDate receiptDate,
                           LocalDate settleDate, Map<String, Long> appliedPrices, Map<String, String> priceSource,
-                          SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous) {}
+                          SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous,
+                          List<String> notices) {}
+    // warnings = 확정을 막는 문제(시세 없음 등), notices = 참고용 안내(원물·선별 수량 차이 — 확정은 막지 않는다)
 
+    /**
+     * 정산 대기 입고. lines = 선별 결과(출고처) 줄 수 — 0 이면 아직 선별 전(선별 대기)이라 정산할 수 없다.
+     * rawConti·rawBoxes·sortedBoxes·lossBoxes·diff·check: 원물 대조(경고용, 확정은 막지 않는다). check 는 RawCheckRules.Status 이름.
+     */
     public record PendingReceipt(long receiptId, long memberId, int memberNo, String memberName,
-                                 LocalDate receiptDate, int seq, long lines) {}
+                                 LocalDate receiptDate, int seq, long lines,
+                                 int rawConti, long rawBoxes, long sortedBoxes, int lossBoxes, long diff, String check,
+                                 String memo) {}
 
     public List<PendingReceipt> pending() {
+        int contiBoxes = RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES)));
         return jdbc.sql("""
                 SELECT r.id, m.id, m.member_no, m.name, r.receipt_date, r.seq,
-                       (SELECT COUNT(*) FROM receipt_line rl WHERE rl.receipt_id = r.id)
+                       (SELECT COUNT(*) FROM receipt_line rl WHERE rl.receipt_id = r.id),
+                       r.raw_conti, r.loss_boxes, r.memo,
+                       (SELECT COALESCE(SUM(rl.input_qty * o.boxes_per_unit), 0)
+                          FROM receipt_line rl JOIN outlet_grade o ON o.id = rl.outlet_grade_id WHERE rl.receipt_id = r.id)
                   FROM receipt r JOIN member m ON m.id = r.member_id
                  WHERE r.status = 'OPEN'
                  ORDER BY r.receipt_date, m.sort_order, m.member_no
                 """)
-                .query((rs, i) -> new PendingReceipt(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4),
-                        rs.getDate(5).toLocalDate(), rs.getInt(6), rs.getLong(7)))
+                .query((rs, i) -> {
+                    int raw = rs.getInt(8), loss = rs.getInt(9);
+                    long sorted = rs.getLong(11);
+                    RawCheckRules.Result c = RawCheckRules.check(raw, contiBoxes, sorted, loss);
+                    return new PendingReceipt(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4),
+                            rs.getDate(5).toLocalDate(), rs.getInt(6), rs.getLong(7),
+                            raw, c.rawBoxes(), sorted, loss, c.diff(), c.status().name(),
+                            rs.getString(10) == null ? "" : rs.getString(10));
+                })
                 .list();
     }
 
@@ -134,7 +154,7 @@ public class SettlementService {
     // ───── 미리보기 ─────
 
     private record Ctx(Member member, LocalDate receiptDate, LocalDate settleDate, SettlementInput input, Map<String, Long> prices,
-                       Map<String, String> source, RateSnapshot rates, List<String> warnings,
+                       Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices,
                        List<Long> incuIssueIds, List<Long> carryIds, String feeMonthAfter, Set<String> excluded) {}
 
     /**
@@ -165,14 +185,14 @@ public class SettlementService {
                     later == null, later == null ? null : blockedMessage(later));
         }).orElse(null);
         return new Preview(req.receiptId(), c.member().id(), c.member().name(), c.member().memberNo(),
-                c.receiptDate(), c.settleDate(), c.prices(), c.source(), r, c.rates(), c.warnings(), previous);
+                c.receiptDate(), c.settleDate(), c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices());
     }
 
     private Ctx build(PreviewRequest req) {
-        record Head(long memberId, LocalDate date, int packing) {}
-        Head head = jdbc.sql("SELECT member_id, receipt_date, packing_boxes FROM receipt WHERE id = :id")
+        record Head(long memberId, LocalDate date, int packing, int rawConti, int lossBoxes) {}
+        Head head = jdbc.sql("SELECT member_id, receipt_date, packing_boxes, raw_conti, loss_boxes FROM receipt WHERE id = :id")
                 .param("id", req.receiptId())
-                .query((rs, i) -> new Head(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getInt(3)))
+                .query((rs, i) -> new Head(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getInt(3), rs.getInt(4), rs.getInt(5)))
                 .optional().orElseThrow(() -> new IllegalArgumentException("입고를 찾을 수 없습니다: " + req.receiptId()));
         Member member = members.findById(head.memberId()).orElseThrow();
         LocalDate settleDate = SettlementRules.checkSettleDate(req.settleDate(), head.date(), LocalDate.now());
@@ -187,6 +207,10 @@ public class SettlementService {
                 .list().stream()
                 .sorted(Comparator.comparingInt(q -> q.outlet().sortOrder()))
                 .toList();
+
+        if (qtys.isEmpty()) {
+            throw new IllegalArgumentException("아직 선별 결과가 없는 입고입니다(선별 대기). 입고 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요");
+        }
 
         // 요청 검증: 이 입고에 있는 출고처만, 범위 안의 값만
         Map<String, Outlet> receiptOutlets = new LinkedHashMap<>();
@@ -203,6 +227,13 @@ public class SettlementService {
         Set<String> excluded = req.commissionExcludedCodes() == null ? Set.of() : req.commissionExcludedCodes();
 
         List<String> warnings = new ArrayList<>();
+        // 원물·선별 수량 대조(경고만 — 정산 확정은 막지 않는다). 원물이 입력되지 않은 입고는 대조하지 않는다.
+        int contiBoxes = RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES)));
+        long sortedBoxes = qtys.stream().mapToLong(q -> (long) q.qty() * q.outlet().boxesPerUnit()).sum();
+        RawCheckRules.Result rawCheck = RawCheckRules.check(head.rawConti(), contiBoxes, sortedBoxes, head.lossBoxes());
+        String rawWarning = RawCheckRules.warning(head.rawConti(), contiBoxes, rawCheck);
+        List<String> notices = new ArrayList<>();
+        if (rawWarning != null) notices.add(rawWarning);       // 참고용 — 확정을 막지 않는다
         Map<String, Long> applied = new LinkedHashMap<>();
         Map<String, String> source = new LinkedHashMap<>();
         List<OutletLine> lines = new ArrayList<>();
@@ -260,7 +291,7 @@ public class SettlementService {
         extras.addAll(manual);
 
         SettlementInput input = new SettlementInput(lines, head.packing(), member.transportApplied(), extras);
-        return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings,
+        return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings, notices,
                 incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded);
     }
 
