@@ -16,6 +16,8 @@ export interface MemberDraft {
   bankName: string;
   bankAccount: string;
   entryFeePaid: string;
+  /** 입회비를 넣은 통장 id('' = 기본 통장/기존 유지) */
+  entryFeeAccountId: string;
   transportApplied: boolean;
   transporterName: string;
   lastFeeMonth: string;
@@ -25,7 +27,7 @@ export interface MemberDraft {
 export function emptyDraft(next: { memberNo: number; sortOrder: number }, today: string): MemberDraft {
   return {
     memberNo: String(next.memberNo), name: '', joinedAt: today, phone: '', address: '', farmNo: '', areaPyeong: '',
-    crop: '애호박', bankName: '', bankAccount: '', entryFeePaid: String(ENTRY_FEE_DEFAULT),
+    crop: '애호박', bankName: '', bankAccount: '', entryFeePaid: String(ENTRY_FEE_DEFAULT), entryFeeAccountId: '',
     transportApplied: false, transporterName: '', lastFeeMonth: '', sortOrder: String(next.sortOrder),
   };
 }
@@ -34,7 +36,7 @@ export function draftFrom(m: Member): MemberDraft {
   return {
     memberNo: String(m.memberNo), name: m.name, joinedAt: m.joinedAt, phone: m.phone ?? '', address: m.address ?? '',
     farmNo: m.farmNo ?? '', areaPyeong: m.areaPyeong == null ? '' : String(m.areaPyeong), crop: m.crop ?? '',
-    bankName: m.bankName ?? '', bankAccount: m.bankAccount ?? '', entryFeePaid: String(m.entryFeePaid),
+    bankName: m.bankName ?? '', bankAccount: m.bankAccount ?? '', entryFeePaid: String(m.entryFeePaid), entryFeeAccountId: m.entryFeeAccountId == null ? '' : String(m.entryFeeAccountId),
     transportApplied: m.transportApplied, transporterName: m.transporterName ?? '',
     lastFeeMonth: m.lastFeeMonth ?? '', sortOrder: String(m.sortOrder),
   };
@@ -70,7 +72,7 @@ export function toMemberInput(d: MemberDraft): MemberInput {
     memberNo: Number(d.memberNo), name: d.name.trim(), address: nul(d.address), farmNo: nul(d.farmNo),
     areaPyeong: d.areaPyeong.trim() ? Number(d.areaPyeong) : null, crop: nul(d.crop),
     bankName: nul(d.bankName), bankAccount: nul(d.bankAccount), phone: nul(d.phone),
-    joinedAt: d.joinedAt, entryFeePaid: Number(d.entryFeePaid), transportApplied: d.transportApplied,
+    joinedAt: d.joinedAt, entryFeePaid: Number(d.entryFeePaid), entryFeeAccountId: d.entryFeeAccountId ? Number(d.entryFeeAccountId) : null, transportApplied: d.transportApplied,
     transporterName: d.transportApplied ? nul(d.transporterName) : null,
     lastFeeMonth: nul(d.lastFeeMonth), sortOrder: Number(d.sortOrder),
   };

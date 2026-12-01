@@ -12,7 +12,7 @@ import {
   gradeRatioFrom, incuCompareFrom, marketsFrom, type GradeRatio, type IncuCompare, type Markets, type Span,
 } from '../domain/analysis';
 import {
-  LedgerStore, type Account, type AccountInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
+  LedgerStore, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
 import { byOutletFrom, detailFrom, intakeFrom, yearlyFrom, type ByOutlet, type Detail, type IntakeReport, type SettleFact, type Yearly } from '../domain/report';
@@ -129,6 +129,9 @@ export interface Api {
   ledgerAccounts(): Promise<Account[]>;
   ledgerAddAccount(input: AccountInput): Promise<void>;
   ledgerUpdateAccount(id: number, input: AccountInput): Promise<void>;
+  ledgerDeleteAccount(id: number): Promise<void>;
+  ledgerTransfer(input: TransferInput): Promise<void>;
+  ledgerCancelTransfer(entryId: number): Promise<void>;
   ledgerAddEntry(input: EntryInput): Promise<void>;
   ledgerUpdateEntry(id: number, input: EntryInput): Promise<void>;
   ledgerDeleteEntry(id: number): Promise<void>;
@@ -296,6 +299,9 @@ export const serverApi: Api = {
   ledgerAccounts: () => http('GET', '/api/ledger/accounts'),
   ledgerAddAccount: async input => { await http('POST', '/api/ledger/accounts', input); },
   ledgerUpdateAccount: (id, input) => http('PUT', `/api/ledger/accounts/${id}`, input),
+  ledgerDeleteAccount: id => http('DELETE', `/api/ledger/accounts/${id}`),
+  ledgerTransfer: async input => { await http('POST', '/api/ledger/transfers', { date: input.date, fromAccountId: input.fromAccountId, toAccountId: input.toAccountId, amount: input.amount, memo: input.memo }); },
+  ledgerCancelTransfer: entryId => http('DELETE', `/api/ledger/transfers/${entryId}`),
   ledgerAddEntry: async input => { await http('POST', '/api/ledger/entries', input); },
   ledgerUpdateEntry: (id, input) => http('PUT', `/api/ledger/entries/${id}`, input),
   ledgerDeleteEntry: id => http('DELETE', `/api/ledger/entries/${id}`),
@@ -994,6 +1000,9 @@ function demoApi(): Api {
     ledgerAccounts: async () => ledger.listAccounts(),
     ledgerAddAccount: async input => { ledger.addAccount(input); },
     ledgerUpdateAccount: async (id, input) => ledger.updateAccount(id, input),
+    ledgerDeleteAccount: async id => ledger.deleteAccount(id),
+    ledgerTransfer: async input => { ledger.addTransfer(input); },
+    ledgerCancelTransfer: async entryId => ledger.cancelTransfer(entryId),
     ledgerAddEntry: async input => { ledger.addEntry(input); },
     ledgerUpdateEntry: async (id, input) => ledger.updateEntry(id, input),
     ledgerDeleteEntry: async id => ledger.deleteEntry(id),

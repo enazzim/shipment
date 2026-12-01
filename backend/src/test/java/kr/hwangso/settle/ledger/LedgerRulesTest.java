@@ -65,4 +65,12 @@ class LedgerRulesTest {
         assertTrue(msg(() -> LedgerRules.checkAccountKind("X")).contains("법인/개인"));
         assertTrue(msg(() -> LedgerRules.checkAccountKind(null)).contains("법인/개인"));
     }
+
+    @Test
+    void openingBalanceAndTransferCategory() {
+        assertEquals(0, LedgerRules.checkOpeningBalance(null));
+        assertEquals(-5000, LedgerRules.checkOpeningBalance(-5000L));
+        assertTrue(msg(() -> LedgerRules.checkOpeningBalance(LedgerRules.MAX_AMOUNT + 1)).contains("너무 큽니다"));
+        assertTrue(msg(() -> LedgerRules.checkCategory("통장 이체")).contains("이체 기능"));
+    }
 }

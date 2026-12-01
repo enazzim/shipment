@@ -30,7 +30,7 @@ public final class MemberRules {
         return new Member(m.id(), m.memberNo(), name, trim(m.address()), trim(m.farmNo()), m.areaPyeong(),
                 trim(m.crop()), trim(m.bankName()), trim(m.bankAccount()), trim(m.phone()), m.status(),
                 m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), m.transportApplied(), transporter,
-                lastFee, m.sortOrder());
+                lastFee, m.sortOrder(), m.entryFeeAccountId());
     }
 
     private static String trim(String s) {

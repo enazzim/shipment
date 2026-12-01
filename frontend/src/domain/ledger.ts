@@ -7,18 +7,21 @@ export const MAX_AMOUNT = 100_000_000_000;
 export const MAX_FUTURE_DAYS = 30;
 export const WAGE = '인건비';
 export const TRANSPORT = '운송비';
+/** 통장 간 이체 줄의 항목(직접 입력 불가, 수입·지출 합계에서 빠진다) */
+export const TRANSFER = '통장 이체';
 export const IN_CATEGORIES = ['입회비', '찬조금', '보조금', '정산 대금 입금', '기타 수입'];
 export const OUT_CATEGORIES = ['운영비-전기료', '운영비-수도요금', '운영비-소모품', '인큐 대금', '기타 지출'];
 const NOBODY = '(운송자 미지정)';
 
-export interface Entry { id: number; entryDate: string; direction: 'IN' | 'OUT'; category: string; amount: number; memberId: number | null; memberName: string | null; memo: string | null; receiptFile: string | null; auto: boolean; accountId: number; accountName: string }
+export interface Entry { id: number; entryDate: string; direction: 'IN' | 'OUT'; category: string; amount: number; memberId: number | null; memberName: string | null; memo: string | null; receiptFile: string | null; auto: boolean; accountId: number; accountName: string; transfer: boolean; balance: number | null }
 export interface EntryInput { entryDate: string; direction: string; category: string; amount: number | null; memberId: number | null; memo: string; receiptFile: string; accountId?: number | null }
-export interface EntryList { from: string; to: string; rows: Entry[]; totalIn: number; totalOut: number; accountId: number | null; accountName: string | null }
+export interface EntryList { from: string; to: string; rows: Entry[]; totalIn: number; totalOut: number; accountId: number | null; accountName: string | null; transferIn: number; transferOut: number }
 export type AccountKind = 'CORPORATE' | 'PERSONAL';
 export const ACCOUNT_KIND_LABEL: Record<AccountKind, string> = { CORPORATE: '법인', PERSONAL: '개인' };
-export interface Account { id: number; name: string; kind: AccountKind; bankName: string | null; accountNo: string | null; isDefault: boolean; active: boolean }
-export interface AccountInput { name: string; kind: string; bankName: string; accountNo: string; active: boolean }
-export interface AccountTotal { accountId: number; name: string; in: number; out: number }
+export interface Account { id: number; name: string; kind: AccountKind; bankName: string | null; accountNo: string | null; isDefault: boolean; active: boolean; openingBalance: number; balance: number }
+export interface AccountInput { name: string; kind: string; bankName: string; accountNo: string; active: boolean; openingBalance?: number | null }
+export interface TransferInput { date: string; fromAccountId: number | null; toAccountId: number | null; amount: number | null; memo: string }
+export interface AccountTotal { accountId: number; name: string; in: number; out: number; transfer: number; balance: number }
 export interface Worker { id: number; name: string; monthlySalary: number; active: boolean }
 export interface WorkerInput { name: string; monthlySalary: number | null; active: boolean }
 export interface WagePay { id: number; amount: number; paidAt: string }
@@ -43,6 +46,7 @@ export function checkCategory(c: string | null | undefined): string {
   const t = (c ?? '').trim();
   if (!t) return fail('항목을 입력해 주세요');
   if (t.length > 40) return fail('항목은 40자 이내로 입력해 주세요');
+  if (t === TRANSFER) return fail("'통장 이체'는 통장 탭의 이체 기능에서 기록해 주세요");
   if (t === WAGE || t === TRANSPORT) return fail(`'${t}'은(는) 선별 인력 월급·운송비 지급 화면에서 기록해 주세요`);
   return t;
 }
@@ -87,6 +91,12 @@ export function checkAccountName(n: string | null | undefined): string {
   if (t.length > 40) return fail('통장 이름은 40자 이내로 입력해 주세요');
   return t;
 }
+export function checkOpeningBalance(v: number | null | undefined): number {
+  const x = v ?? 0;
+  if (!Number.isInteger(x)) return fail('시작 잔액은 정수로 입력해 주세요');
+  if (Math.abs(x) > MAX_AMOUNT) return fail('시작 잔액이 너무 큽니다');
+  return x;
+}
 export function checkAccountKind(k: string | null | undefined): AccountKind {
   if (k !== 'CORPORATE' && k !== 'PERSONAL') return fail('통장 종류(법인/개인)를 선택해 주세요');
   return k;
@@ -103,8 +113,10 @@ export function checkWorkerName(n: string | null | undefined): string {
 /** 데모 정산에서 뽑은 운송비 공제 한 건(입고일 기준) */
 export interface TransportFact { receiptDate: string; transporter: string | null; boxes: number; amount: number; settlementId: number }
 
+type Stored = Omit<Entry, 'memberName' | 'auto' | 'accountName' | 'transfer' | 'balance'> & { transferId?: number | null };
+
 export class LedgerStore {
-  private entries: (Omit<Entry, 'memberName' | 'auto' | 'accountName'>)[] = [];
+  private entries: Stored[] = [];
   private workers: Worker[] = [
     { id: 1, name: '선별1', monthlySalary: 1_900_000, active: true },
     { id: 2, name: '선별2', monthlySalary: 1_900_000, active: true },
@@ -112,19 +124,24 @@ export class LedgerStore {
   ];
   private wages: { id: number; workerId: number; month: string; amount: number; paidAt: string; ledgerId: number }[] = [];
   private tpays: { id: number; month: string; transporter: string; boxes: number; amount: number; paidAt: string; ledgerId: number }[] = [];
-  private accounts: Account[] = [{ id: 1, name: '법인통장', kind: 'CORPORATE', bankName: null, accountNo: null, isDefault: true, active: true }];
+  private accounts: Account[] = [{ id: 1, name: '법인통장', kind: 'CORPORATE', bankName: null, accountNo: null, isDefault: true, active: true, openingBalance: 0, balance: 0 }];
   private seq = { entry: 1, worker: 4, wage: 1, tpay: 1, account: 2 };
 
   constructor(private memberName: (id: number) => string | null, private today: () => string, private transportFacts: () => TransportFact[], private fiscalStart = 7) {}
 
   private entryAccount(id: number): number { return this.entries.find(e => e.id === id)?.accountId ?? 1; }
   private isAuto(id: number) { return this.wages.some(w => w.ledgerId === id) || this.tpays.some(t => t.ledgerId === id); }
-  private view(e: Omit<Entry, 'memberName' | 'auto' | 'accountName'>): Entry {
-    return { ...e, memberName: e.memberId == null ? null : this.memberName(e.memberId), auto: this.isAuto(e.id), accountName: this.account(e.accountId).name };
+  private view(e: Stored): Entry {
+    const { transferId, ...rest } = e;
+    return { ...rest, memberName: e.memberId == null ? null : this.memberName(e.memberId), auto: this.isAuto(e.id), accountName: this.account(e.accountId).name, transfer: transferId != null, balance: null };
+  }
+  private signed(e: Stored) { return e.direction === 'IN' ? e.amount : -e.amount; }
+  private balanceOf(a: Account, beforeDate?: string) {
+    return a.openingBalance + this.entries.filter(e => e.accountId === a.id && (!beforeDate || e.entryDate < beforeDate)).reduce((s, e) => s + this.signed(e), 0);
   }
 
   // ───── 통장 ─────
-  listAccounts(): Account[] { return [...this.accounts].sort((a, b) => Number(b.active) - Number(a.active) || a.id - b.id); }
+  listAccounts(): Account[] { return this.accounts.map(a => ({ ...a, balance: this.balanceOf(a) })).sort((a, b) => Number(b.active) - Number(a.active) || a.id - b.id); }
   private account(id: number): Account { return this.accounts.find(a => a.id === id) ?? fail(`통장을 찾을 수 없습니다: ${id}`); }
   private defaultAccount(): Account { return this.accounts.find(a => a.isDefault) ?? fail('기본 통장이 없습니다'); }
   /** 비우면 기본 통장. 사용 중지한 통장에는 새로 기록할 수 없다(원래 그 통장의 기록을 고치는 경우는 허용) */
@@ -139,7 +156,7 @@ export class LedgerStore {
     const name = checkAccountName(input.name), kind = checkAccountKind(input.kind), bankName = checkMemo(input.bankName, 30), accountNo = checkMemo(input.accountNo, 40);
     this.freeName(name);
     const id = this.seq.account++;
-    this.accounts.push({ id, name, kind, bankName, accountNo, isDefault: false, active: input.active !== false });
+    this.accounts.push({ id, name, kind, bankName, accountNo, isDefault: false, active: input.active !== false, openingBalance: checkOpeningBalance(input.openingBalance), balance: 0 });
     return id;
   }
   updateAccount(id: number, input: AccountInput): void {
@@ -147,7 +164,37 @@ export class LedgerStore {
     const bankName = checkMemo(input.bankName, 30), accountNo = checkMemo(input.accountNo, 40), active = input.active !== false;
     if (a.isDefault && !active) fail('기본 통장은 사용 중지할 수 없습니다');
     this.freeName(name, id);
-    Object.assign(a, { name, kind, bankName, accountNo, active });
+    Object.assign(a, { name, kind, bankName, accountNo, active, openingBalance: checkOpeningBalance(input.openingBalance) });
+  }
+
+  /** 기록이 하나도 없는 통장만 지운다(기본 통장은 불가) */
+  deleteAccount(id: number): void {
+    const a = this.account(id);
+    if (a.isDefault) fail('기본 통장은 지울 수 없습니다');
+    const n = this.entries.filter(e => e.accountId === id).length;
+    if (n > 0) fail(`기록이 ${n}건 있는 통장은 지울 수 없습니다. 지우는 대신 "사용"을 꺼 주세요`);
+    this.accounts = this.accounts.filter(x => x.id !== id);
+  }
+
+  /** 통장 사이 돈 이동: 보내는 통장 지출 + 받는 통장 수입 두 줄을 묶어 기록(수입·지출 합계에서는 빠진다). 첫 줄 번호를 돌려준다. */
+  addTransfer(input: TransferInput): number {
+    if (input.fromAccountId == null || input.toAccountId == null) fail('보내는 통장과 받는 통장을 선택해 주세요');
+    if (input.fromAccountId === input.toAccountId) fail('보내는 통장과 받는 통장이 같습니다');
+    const from = this.account(input.fromAccountId!), to = this.account(input.toAccountId!);
+    if (!from.active) fail(`사용 중지된 통장입니다: ${from.name}`);
+    if (!to.active) fail(`사용 중지된 통장입니다: ${to.name}`);
+    const date = checkDate(input.date, this.today(), '이체일'), amount = checkAmount(input.amount, '이체 금액'), memo = checkMemo(input.memo, 120);
+    const suffix = memo ? ` · ${memo}` : '';
+    const outId = this.seq.entry++, inId = this.seq.entry++;
+    this.entries.push({ id: outId, entryDate: date, direction: 'OUT', category: TRANSFER, amount, memberId: null, memo: `→ ${to.name}${suffix}`, receiptFile: null, accountId: from.id, transferId: outId });
+    this.entries.push({ id: inId, entryDate: date, direction: 'IN', category: TRANSFER, amount, memberId: null, memo: `← ${from.name}${suffix}`, receiptFile: null, accountId: to.id, transferId: outId });
+    return outId;
+  }
+
+  cancelTransfer(entryId: number): void {
+    const e = this.find(entryId);
+    if (e.transferId == null) fail('통장 간 이체 기록이 아닙니다');
+    this.entries = this.entries.filter(x => x.transferId !== e.transferId);
   }
 
 
@@ -155,10 +202,15 @@ export class LedgerStore {
     checkPeriod(from, to);
     const dir = direction ? checkDirection(direction) : null, cat = category?.trim() || null;
     const filter = accountId == null ? null : this.account(accountId);
-    const rows = this.entries.filter(e => e.entryDate >= from && e.entryDate <= to && (!dir || e.direction === dir) && (!cat || e.category === cat) && (!filter || e.accountId === filter.id))
+    let rows = this.entries.filter(e => e.entryDate >= from && e.entryDate <= to && (!dir || e.direction === dir) && (!cat || e.category === cat) && (!filter || e.accountId === filter.id))
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.id - a.id).map(e => this.view(e));
-    return { from, to, rows, totalIn: rows.filter(r => r.direction === 'IN').reduce((s, r) => s + r.amount, 0), totalOut: rows.filter(r => r.direction === 'OUT').reduce((s, r) => s + r.amount, 0),
-      accountId: filter?.id ?? null, accountName: filter?.name ?? null };
+    if (filter && !dir && !cat) {   // 통장 하나를 골랐고 필터가 없을 때만 줄마다 잔액(시작 잔액 + 조회 전 + 이 줄까지)을 보여 준다
+      let running = this.balanceOf(filter, from);
+      rows = [...rows].reverse().map(r => { running += r.direction === 'IN' ? r.amount : -r.amount; return { ...r, balance: running }; }).reverse();
+    }
+    const plain = rows.filter(r => !r.transfer), moves = rows.filter(r => r.transfer);
+    const sum = (xs: Entry[], d: string) => xs.filter(r => r.direction === d).reduce((s, r) => s + r.amount, 0);
+    return { from, to, rows, totalIn: sum(plain, 'IN'), totalOut: sum(plain, 'OUT'), accountId: filter?.id ?? null, accountName: filter?.name ?? null, transferIn: sum(moves, 'IN'), transferOut: sum(moves, 'OUT') };
   }
 
   private clean(input: EntryInput, keepAccountId?: number) {
@@ -179,12 +231,14 @@ export class LedgerStore {
 
   updateEntry(id: number, input: EntryInput): void {
     const e = this.find(id);
+    if (e.transferId != null) fail('통장 간 이체 기록은 고칠 수 없습니다. 통장 탭에서 이체를 취소한 뒤 다시 기록해 주세요');
     if (this.isAuto(id)) fail('월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소한 뒤 다시 기록해 주세요');
     Object.assign(e, this.clean(input, e.accountId));
   }
 
   deleteEntry(id: number): void {
-    this.find(id);
+    const e = this.find(id);
+    if (e.transferId != null) fail('통장 간 이체 기록은 지울 수 없습니다. 통장 탭에서 이체를 취소해 주세요');
     if (this.isAuto(id)) fail('월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소해 주세요');
     this.entries = this.entries.filter(e => e.id !== id);
   }
@@ -284,7 +338,7 @@ export class LedgerStore {
     }
     const inCat = new Map<string, number>(), outCat = new Map<string, number>();
     const inYear = this.entries.filter(x => x.entryDate >= fy.from && x.entryDate <= fy.to);
-    for (const e of inYear.filter(x => !filter || x.accountId === filter.id)) {
+    for (const e of inYear.filter(x => x.transferId == null && (!filter || x.accountId === filter.id))) {
       const mo = months.get(e.entryDate.slice(0, 7))!;
       if (e.direction === 'IN') { mo.in += e.amount; inCat.set(e.category, (inCat.get(e.category) ?? 0) + e.amount); }
       else { mo.out += e.amount; outCat.set(e.category, (outCat.get(e.category) ?? 0) + e.amount); }
@@ -302,8 +356,10 @@ export class LedgerStore {
       accountId: filter?.id ?? null, accountName: filter?.name ?? null,
       accounts: this.listAccounts().filter(a => a.active || inYear.some(e => e.accountId === a.id)).map(a => ({
         accountId: a.id, name: a.name,
-        in: inYear.filter(e => e.accountId === a.id && e.direction === 'IN').reduce((x, e) => x + e.amount, 0),
-        out: inYear.filter(e => e.accountId === a.id && e.direction === 'OUT').reduce((x, e) => x + e.amount, 0),
+        in: inYear.filter(e => e.accountId === a.id && e.transferId == null && e.direction === 'IN').reduce((x, e) => x + e.amount, 0),
+        out: inYear.filter(e => e.accountId === a.id && e.transferId == null && e.direction === 'OUT').reduce((x, e) => x + e.amount, 0),
+        transfer: inYear.filter(e => e.accountId === a.id && e.transferId != null).reduce((x, e) => x + this.signed(e), 0),
+        balance: a.balance,
       })),
     };
   }

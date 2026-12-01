@@ -69,6 +69,22 @@ public class LedgerController {
         service.updateAccount(id, in);
     }
 
+    @DeleteMapping("/accounts/{id}")
+    public void deleteAccount(@PathVariable long id) {
+        service.deleteAccount(id);
+    }
+
+    @PostMapping("/transfers")
+    public Map<String, Long> addTransfer(@RequestBody LedgerService.TransferInput in) {
+        return Map.of("id", service.addTransfer(in, LocalDate.now()));
+    }
+
+    /** 이체의 두 줄 중 아무 줄 번호 */
+    @DeleteMapping("/transfers/{entryId}")
+    public void cancelTransfer(@PathVariable long entryId) {
+        service.cancelTransfer(entryId);
+    }
+
     @GetMapping("/categories")
     public Map<String, List<String>> categories() {
         return Map.of("IN", LedgerRules.IN_CATEGORIES, "OUT", LedgerRules.OUT_CATEGORIES);

@@ -31,6 +31,8 @@ export interface Member {
   transporterName?: string | null;
   lastFeeMonth?: string | null;
   sortOrder: number;
+  /** 입회비가 기록된 통장(장부에서 읽음). 저장 때 비우면 기존 통장 유지, 처음이면 기본 통장 */
+  entryFeeAccountId?: number | null;
 }
 
 // ───────────── F2 기준정보 ─────────────

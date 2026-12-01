@@ -77,6 +77,7 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
   };
   const edit = (e: Entry) => { setEditing(e.id); setF({ date: e.entryDate, direction: e.direction, category: e.category, amount: String(e.amount), memberId: e.memberId ?? '', memo: e.memo ?? '', receipt: e.receiptFile ?? '', accountId: e.accountId }); };
   const cats = f.direction === 'IN' ? IN_CATEGORIES : OUT_CATEGORIES;
+  const showBalance = !!list && list.rows.some(r => r.balance != null);
 
   return (
     <div>
@@ -107,18 +108,18 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
         <div className="report">
           <h2>{list.accountName ?? '전체 통장'} 입출금 <small>{list.from} ~ {list.to}</small></h2>
           <table className="form" aria-label="입출금 내역">
-            <thead><tr><th>날짜</th><th>통장</th><th>구분</th><th>항목</th><th>금액</th><th>회원</th><th>메모</th><th>영수증</th><th className="no-print" /></tr></thead>
+            <thead><tr><th>날짜</th><th>통장</th><th>구분</th><th>항목</th><th>금액</th><th>회원</th><th>메모</th><th>영수증</th>{showBalance && <th>잔액</th>}<th className="no-print" /></tr></thead>
             <tbody>
               {list.rows.map(r => (
                 <tr key={r.id}>
-                  <td>{r.entryDate}</td><td>{r.accountName}</td><td>{r.direction === 'IN' ? '수입' : '지출'}</td><td>{r.category}</td><td className="num">{won(r.amount)}</td><td>{r.memberName}</td><td>{r.memo}</td><td>{r.receiptFile}</td>
-                  <td className="no-print">{r.auto ? <span className="hint">자동 기록</span> : <>
+                  <td>{r.entryDate}</td><td>{r.accountName}</td><td>{r.direction === 'IN' ? '수입' : '지출'}</td><td>{r.category}</td><td className="num">{won(r.amount)}</td><td>{r.memberName}</td><td>{r.memo}</td><td>{r.receiptFile}</td>{showBalance && <td className="num">{r.balance == null ? '' : won(r.balance)}</td>}
+                  <td className="no-print">{r.transfer ? <button aria-label={`이체 ${r.id} 취소`} onClick={() => { if (window.confirm(`${r.entryDate} 통장 간 이체 ${won(r.amount)}원을 취소할까요? 보내는 쪽·받는 쪽 두 줄이 함께 지워집니다.`)) void run(async () => { await api.ledgerCancelTransfer(r.id); setVersion(v => v + 1); }, '이체를 취소했습니다'); }}>이체 취소</button> : r.auto ? <span className="hint">자동 기록</span> : <>
                     <button aria-label={`기록 ${r.id} 수정`} onClick={() => edit(r)}>수정</button>{' '}
                     <button aria-label={`기록 ${r.id} 삭제`} onClick={() => { if (window.confirm(`${r.entryDate} ${r.category} ${won(r.amount)}원 기록을 지울까요?`)) void run(async () => { await api.ledgerDeleteEntry(r.id); setVersion(v => v + 1); }, '기록을 지웠습니다'); }}>삭제</button></>}</td>
                 </tr>
               ))}
-              {!list.rows.length && <tr><td colSpan={9} className="empty">이 기간에 기록이 없습니다</td></tr>}
-              <tr className="sum"><th colSpan={4}>합계</th><td className="num" colSpan={5}>수입 {won(list.totalIn)} · 지출 {won(list.totalOut)} · 차액 {won(list.totalIn - list.totalOut)}</td></tr>
+              {!list.rows.length && <tr><td colSpan={showBalance ? 10 : 9} className="empty">이 기간에 기록이 없습니다</td></tr>}
+              <tr className="sum"><th colSpan={4}>합계</th><td className="num" colSpan={showBalance ? 6 : 5}>수입 {won(list.totalIn)} · 지출 {won(list.totalOut)} · 차액 {won(list.totalIn - list.totalOut)}{(list.transferIn > 0 || list.transferOut > 0) && ` (통장 간 이체 제외 · 이체 받음 ${won(list.transferIn)} · 보냄 ${won(list.transferOut)})`}</td></tr>
             </tbody>
           </table>
         </div>
@@ -291,8 +292,8 @@ function SummaryTab({ api, setError }: { api: Api; setError: (s: string) => void
           {sm.accountId == null && sm.accounts.length > 1 && <>
             <h3>통장별 수입·지출</h3>
             <table className="form" aria-label="통장별 수입·지출">
-              <thead><tr><th>통장</th><th>수입</th><th>지출</th><th>차액</th></tr></thead>
-              <tbody>{sm.accounts.map(a => <tr key={a.accountId}><th>{a.name}</th><td className="num">{won(a.in)}</td><td className="num">{won(a.out)}</td><td className="num">{won(a.in - a.out)}</td></tr>)}</tbody>
+              <thead><tr><th>통장</th><th>수입</th><th>지출</th><th>차액</th><th>이체(순)</th><th>현재 잔액</th></tr></thead>
+              <tbody>{sm.accounts.map(a => <tr key={a.accountId}><th>{a.name}</th><td className="num">{won(a.in)}</td><td className="num">{won(a.out)}</td><td className="num">{won(a.in - a.out)}</td><td className="num">{a.transfer ? won(a.transfer) : ''}</td><td className="num">{won(a.balance)}</td></tr>)}</tbody>
             </table>
           </>}
           <h3>인건비 지급 내역</h3>
@@ -316,13 +317,21 @@ function SummaryTab({ api, setError }: { api: Api; setError: (s: string) => void
 function AccountsTab({ api, run }: { api: Api; run: Run }) {
   const [version, setVersion] = useState(0);
   const accounts = useAccounts(api, version);
-  const blank = { name: '', kind: 'CORPORATE', bankName: '', accountNo: '', active: true };
+  const blank = { name: '', kind: 'CORPORATE', bankName: '', accountNo: '', active: true, opening: '' };
   const [d, setD] = useState(blank);
+  const tBlank = { date: localToday(), from: '' as number | '', to: '' as number | '', amount: '', memo: '' };
+  const [t, setT] = useState(tBlank);
   const [editing, setEditing] = useState<number | null>(null);
   const save = async () => {
-    const ok = await run(async () => { if (editing == null) await api.ledgerAddAccount(d); else await api.ledgerUpdateAccount(editing, d); }, editing == null ? '통장을 추가했습니다' : '통장을 고쳤습니다');
+    const input = { name: d.name, kind: d.kind, bankName: d.bankName, accountNo: d.accountNo, active: d.active, openingBalance: num(d.opening) };
+    const ok = await run(async () => { if (editing == null) await api.ledgerAddAccount(input); else await api.ledgerUpdateAccount(editing, input); }, editing == null ? '통장을 추가했습니다' : '통장을 고쳤습니다');
     if (ok) { setD(blank); setEditing(null); setVersion(v => v + 1); }
   };
+  const transfer = async () => {
+    const ok = await run(async () => { await api.ledgerTransfer({ date: t.date, fromAccountId: t.from === '' ? null : t.from, toAccountId: t.to === '' ? null : t.to, amount: num(t.amount), memo: t.memo }); }, '통장 간 이체를 기록했습니다');
+    if (ok) { setT({ ...tBlank, from: t.from, to: t.to }); setVersion(v => v + 1); }
+  };
+  const active = accounts.filter(a => a.active);
   return (
     <div>
       <div className="toolbar no-print">
@@ -330,22 +339,33 @@ function AccountsTab({ api, run }: { api: Api; run: Run }) {
         <label>종류 <select aria-label="통장 종류" value={d.kind} onChange={e => setD({ ...d, kind: e.target.value })}><option value="CORPORATE">법인</option><option value="PERSONAL">개인</option></select></label>
         <label>은행 <input aria-label="통장 은행" value={d.bankName} onChange={e => setD({ ...d, bankName: e.target.value })} maxLength={30} style={{ width: '8rem' }} /></label>
         <label>계좌번호 <input aria-label="통장 계좌번호" value={d.accountNo} onChange={e => setD({ ...d, accountNo: e.target.value })} maxLength={40} /></label>
+        <label>시작 잔액 <input type="number" aria-label="통장 시작 잔액" value={d.opening} onChange={e => setD({ ...d, opening: e.target.value })} style={{ width: '9rem' }} placeholder="0" /></label>
         <label className="check"><input type="checkbox" aria-label="통장 사용" checked={d.active} onChange={e => setD({ ...d, active: e.target.checked })} /> 사용</label>
         <button className="primary" onClick={() => void save()}>{editing == null ? '통장 추가' : '통장 저장'}</button>
         {editing != null && <button onClick={() => { setEditing(null); setD(blank); }}>수정 취소</button>}
       </div>
       <table className="form" aria-label="통장 목록">
-        <thead><tr><th>이름</th><th>종류</th><th>은행</th><th>계좌번호</th><th>상태</th><th className="no-print" /></tr></thead>
+        <thead><tr><th>이름</th><th>종류</th><th>은행</th><th>계좌번호</th><th>시작 잔액</th><th>현재 잔액</th><th>상태</th><th className="no-print" /></tr></thead>
         <tbody>
           {accounts.map(a => (
             <tr key={a.id}>
-              <th>{a.name}{a.isDefault ? ' (기본)' : ''}</th><td>{ACCOUNT_KIND_LABEL[a.kind]}</td><td>{a.bankName}</td><td>{a.accountNo}</td><td>{a.active ? '사용' : '사용 안 함'}</td>
-              <td className="no-print"><button aria-label={`${a.name} 수정`} onClick={() => { setEditing(a.id); setD({ name: a.name, kind: a.kind, bankName: a.bankName ?? '', accountNo: a.accountNo ?? '', active: a.active }); }}>수정</button></td>
+              <th>{a.name}{a.isDefault ? ' (기본)' : ''}</th><td>{ACCOUNT_KIND_LABEL[a.kind]}</td><td>{a.bankName}</td><td>{a.accountNo}</td><td className="num">{won(a.openingBalance)}</td><td className="num"><b>{won(a.balance)}</b></td><td>{a.active ? '사용' : '사용 안 함'}</td>
+              <td className="no-print"><button aria-label={`${a.name} 수정`} onClick={() => { setEditing(a.id); setD({ name: a.name, kind: a.kind, bankName: a.bankName ?? '', accountNo: a.accountNo ?? '', active: a.active, opening: String(a.openingBalance) }); }}>수정</button>
+                {!a.isDefault && <>{' '}<button aria-label={`${a.name} 삭제`} onClick={() => { if (window.confirm(`${a.name} 통장을 지울까요? 기록이 없는 통장만 지워지고, 기록이 있으면 "사용"을 꺼야 합니다.`)) void run(async () => { await api.ledgerDeleteAccount(a.id); setVersion(v => v + 1); }, '통장을 지웠습니다'); }}>삭제</button></>}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="hint no-print">법인통장에는 쿠팡·공판장 대금이 들어오고 회원 이체·운영비·인큐 결제가 나갑니다. 세금계산서가 없는 경비 등으로 개인통장을 쓰면 여기에 등록하고, 입출금을 기록할 때 통장을 고르세요. 월급·운송비·입회비 같은 자동 기록은 기본 통장에 들어갑니다(지급할 때 다른 통장을 고를 수 있습니다). 쓰지 않는 통장은 지우지 않고 “사용”을 끄면 기록은 그대로 남습니다.</p>
+      <h3 className="no-print">통장 간 이체</h3>
+      <div className="toolbar no-print">
+        <label>이체일 <input type="date" aria-label="이체일" value={t.date} onChange={e => setT({ ...t, date: e.target.value })} /></label>
+        <label>보내는 통장 <select aria-label="보내는 통장" value={t.from} onChange={e => setT({ ...t, from: e.target.value === '' ? '' : Number(e.target.value) })}><option value="">선택</option>{active.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label>받는 통장 <select aria-label="받는 통장" value={t.to} onChange={e => setT({ ...t, to: e.target.value === '' ? '' : Number(e.target.value) })}><option value="">선택</option>{active.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label>금액 <input type="number" aria-label="이체 금액" min={1} value={t.amount} onChange={e => setT({ ...t, amount: e.target.value })} style={{ width: '9rem' }} /></label>
+        <label>메모 <input aria-label="이체 메모" value={t.memo} onChange={e => setT({ ...t, memo: e.target.value })} maxLength={120} /></label>
+        <button className="primary" onClick={() => void transfer()}>이체 기록</button>
+      </div>
+      <p className="hint no-print">법인통장에는 쿠팡·공판장 대금이 들어오고 회원 이체·운영비·인큐 결제가 나갑니다. 세금계산서가 없는 경비 등으로 개인통장을 쓰면 여기에 등록하고, 입출금을 기록할 때 통장을 고르세요. 월급·운송비·입회비 같은 자동 기록은 기본 통장에 들어갑니다(지급할 때 다른 통장을 고를 수 있습니다). 쓰지 않는 통장은 “사용”을 끄면 기록은 그대로 남고, 기록이 하나도 없는 통장만 삭제할 수 있습니다. 시작 잔액을 넣으면 입출금 목록(통장을 골랐을 때)에 줄마다 잔액이 표시되어 통장 거래내역과 맞춰 볼 수 있습니다. 통장 간 이체는 수입·지출 합계와 연간 요약에서 빠지고 잔액에만 반영됩니다. 이체를 잘못 기록했으면 입출금 목록에서 “이체 취소”로 지우세요.</p>
     </div>
   );
 }

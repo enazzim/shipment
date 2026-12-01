@@ -34,7 +34,11 @@ public class LedgerService {
     // ───────────────────────── 입출금 기록 ─────────────────────────
 
     public record Entry(long id, LocalDate entryDate, String direction, String category, long amount, Long memberId, String memberName,
-                        String memo, String receiptFile, boolean auto, long accountId, String accountName) {}
+                        String memo, String receiptFile, boolean auto, long accountId, String accountName, boolean transfer, Long balance) {
+        Entry withBalance(Long b) {
+            return new Entry(id, entryDate, direction, category, amount, memberId, memberName, memo, receiptFile, auto, accountId, accountName, transfer, b);
+        }
+    }
 
     /** accountId 를 비우면 기본 통장 */
     public record EntryInput(LocalDate entryDate, String direction, String category, Long amount, Long memberId, String memo, String receiptFile, Long accountId) {
@@ -43,7 +47,9 @@ public class LedgerService {
         }
     }
 
-    public record EntryList(LocalDate from, LocalDate to, List<Entry> rows, long totalIn, long totalOut, Long accountId, String accountName) {}
+    /** totalIn·totalOut 은 통장 간 이체를 뺀 수입·지출. transferIn·transferOut 은 이체 줄의 합. balance 는 통장 하나를 골랐고 구분·항목 필터가 없을 때만 채운다. */
+    public record EntryList(LocalDate from, LocalDate to, List<Entry> rows, long totalIn, long totalOut, Long accountId, String accountName,
+                            long transferIn, long transferOut) {}
 
     /** 월급·운송비 지급에서 만든 기록이면 auto = true(여기서는 고치거나 지울 수 없다) */
     public EntryList entries(LocalDate from, LocalDate to, String direction, String category, Long accountId) {
@@ -54,17 +60,42 @@ public class LedgerService {
         List<Entry> rows = jdbc.sql("""
                 SELECT e.id, e.entry_date, e.direction, e.category, e.amount, e.member_id, m.name, e.memo, e.receipt_file,
                        EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id),
-                       e.account_id, a.name
+                       e.account_id, a.name, e.transfer_id IS NOT NULL
                   FROM ledger_entry e LEFT JOIN member m ON m.id = e.member_id JOIN bank_account a ON a.id = e.account_id
                  WHERE e.entry_date BETWEEN :f AND :t AND (:d IS NULL OR e.direction = :d) AND (:c IS NULL OR e.category = :c)
                    AND (:a IS NULL OR e.account_id = :a)
                  ORDER BY e.entry_date DESC, e.id DESC
                 """).param("f", from).param("t", to).param("d", dir).param("c", cat).param("a", accountId)
-                .query((rs, n) -> new Entry(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getString(3), rs.getString(4), rs.getLong(5),
-                        rs.getObject(6) == null ? null : rs.getLong(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getBoolean(10), rs.getLong(11), rs.getString(12))).list();
-        return new EntryList(from, to, rows, rows.stream().filter(r -> "IN".equals(r.direction())).mapToLong(Entry::amount).sum(),
-                rows.stream().filter(r -> "OUT".equals(r.direction())).mapToLong(Entry::amount).sum(),
-                filter == null ? null : filter.id(), filter == null ? null : filter.name());
+                .query((rs, n) -> entryOf(rs)).list();
+        if (filter != null && dir == null && cat == null) rows = withBalances(rows, filter.id(), from);
+        List<Entry> plain = rows.stream().filter(r -> !r.transfer()).toList(), moves = rows.stream().filter(Entry::transfer).toList();
+        return new EntryList(from, to, rows, plain.stream().filter(r -> "IN".equals(r.direction())).mapToLong(Entry::amount).sum(),
+                plain.stream().filter(r -> "OUT".equals(r.direction())).mapToLong(Entry::amount).sum(),
+                filter == null ? null : filter.id(), filter == null ? null : filter.name(),
+                moves.stream().filter(r -> "IN".equals(r.direction())).mapToLong(Entry::amount).sum(),
+                moves.stream().filter(r -> "OUT".equals(r.direction())).mapToLong(Entry::amount).sum());
+    }
+
+    private static Entry entryOf(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Entry(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getString(3), rs.getString(4), rs.getLong(5),
+                rs.getObject(6) == null ? null : rs.getLong(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getBoolean(10),
+                rs.getLong(11), rs.getString(12), rs.getBoolean(13), null);
+    }
+
+    /** 각 줄 처리 직후의 통장 잔액: 시작 잔액 + 조회 시작일 전 입출금 + 이 줄까지(날짜, 번호 순) */
+    private List<Entry> withBalances(List<Entry> rowsNewestFirst, long accountId, LocalDate from) {
+        long running = jdbc.sql("""
+                SELECT a.opening_balance + COALESCE((SELECT SUM(CASE WHEN x.direction = 'IN' THEN x.amount ELSE -x.amount END)
+                                                       FROM ledger_entry x WHERE x.account_id = a.id AND x.entry_date < :f), 0)
+                  FROM bank_account a WHERE a.id = :a
+                """).param("f", from).param("a", accountId).query(Long.class).single();
+        Entry[] out = new Entry[rowsNewestFirst.size()];
+        for (int i = rowsNewestFirst.size() - 1; i >= 0; i--) {
+            Entry e = rowsNewestFirst.get(i);
+            running += "IN".equals(e.direction()) ? e.amount() : -e.amount();
+            out[i] = e.withBalance(running);
+        }
+        return List.of(out);
     }
 
     private record Clean(LocalDate date, String direction, String category, long amount, Long memberId, String memo, String receipt, long accountId) {}
@@ -110,16 +141,16 @@ public class LedgerService {
         return jdbc.sql("""
                 SELECT e.id, e.entry_date, e.direction, e.category, e.amount, e.member_id, m.name, e.memo, e.receipt_file,
                        EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id),
-                       e.account_id, a.name
+                       e.account_id, a.name, e.transfer_id IS NOT NULL
                   FROM ledger_entry e LEFT JOIN member m ON m.id = e.member_id JOIN bank_account a ON a.id = e.account_id WHERE e.id = :i
-                """).param("i", id).query((rs, n) -> new Entry(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getString(3), rs.getString(4), rs.getLong(5),
-                        rs.getObject(6) == null ? null : rs.getLong(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getBoolean(10), rs.getLong(11), rs.getString(12))).optional()
+                """).param("i", id).query((rs, n) -> entryOf(rs)).optional()
                 .orElseThrow(() -> new IllegalArgumentException("기록을 찾을 수 없습니다: " + id));
     }
 
     @Transactional
     public void updateEntry(long id, EntryInput in, LocalDate today) {
         var old = entry(id);
+        if (old.transfer()) throw new IllegalArgumentException("통장 간 이체 기록은 고칠 수 없습니다. 통장 탭에서 이체를 취소한 뒤 다시 기록해 주세요");
         if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소한 뒤 다시 기록해 주세요");
         var c = clean(in, today, old.accountId());
         jdbc.sql("UPDATE ledger_entry SET entry_date=:d, direction=:dir, category=:c, amount=:a, member_id=:m, memo=:memo, receipt_file=:r, account_id=:acc WHERE id=:i")
@@ -131,6 +162,7 @@ public class LedgerService {
     @Transactional
     public void deleteEntry(long id) {
         var old = entry(id);
+        if (old.transfer()) throw new IllegalArgumentException("통장 간 이체 기록은 지울 수 없습니다. 통장 탭에서 이체를 취소해 주세요");
         if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소해 주세요");
         jdbc.sql("DELETE FROM ledger_entry WHERE id = :i").param("i", id).update();
         audit.record("LEDGER", id, "DELETE", map(new Clean(old.entryDate(), old.direction(), old.category(), old.amount(), old.memberId(), old.memo(), null, old.accountId())), null);
@@ -146,14 +178,15 @@ public class LedgerService {
 
     // ───────────────────────── 통장 ─────────────────────────
 
-    public record Account(long id, String name, String kind, String bankName, String accountNo, boolean isDefault, boolean active) {}
+    /** openingBalance = 시작 잔액, balance = 시작 잔액 + 모든 입출금(이체 포함) */
+    public record Account(long id, String name, String kind, String bankName, String accountNo, boolean isDefault, boolean active, long openingBalance, long balance) {}
 
-    public record AccountInput(String name, String kind, String bankName, String accountNo, Boolean active) {}
+    public record AccountInput(String name, String kind, String bankName, String accountNo, Boolean active, Long openingBalance) {}
 
-    private static final String ACCOUNT_COLS = "id, name, kind, bank_name, account_no, is_default, active";
+    private static final String ACCOUNT_COLS = "id, name, kind, bank_name, account_no, is_default, active, opening_balance, opening_balance + COALESCE((SELECT SUM(CASE WHEN x.direction = 'IN' THEN x.amount ELSE -x.amount END) FROM ledger_entry x WHERE x.account_id = bank_account.id), 0)";
 
     private static Account accountOf(java.sql.ResultSet rs) throws java.sql.SQLException {
-        return new Account(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getBoolean(7));
+        return new Account(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getBoolean(7), rs.getLong(8), rs.getLong(9));
     }
 
     public List<Account> accounts() {
@@ -181,10 +214,11 @@ public class LedgerService {
         if (in == null) throw new IllegalArgumentException("입력 내용이 없습니다");
         String name = LedgerRules.checkAccountName(in.name()), kind = LedgerRules.checkAccountKind(in.kind());
         String bank = LedgerRules.checkMemo(in.bankName(), 30), no = LedgerRules.checkMemo(in.accountNo(), 40);
+        long opening = LedgerRules.checkOpeningBalance(in.openingBalance());
         checkAccountNameFree(name, null);
         var kh = new GeneratedKeyHolder();
-        jdbc.sql("INSERT INTO bank_account (name, kind, bank_name, account_no, active, sort_order) VALUES (:n, :k, :b, :a, :act, (SELECT COALESCE(MAX(x.sort_order), 0) + 1 FROM bank_account x))")
-                .param("n", name).param("k", kind).param("b", bank).param("a", no).param("act", in.active() == null || in.active()).update(kh);
+        jdbc.sql("INSERT INTO bank_account (name, kind, bank_name, account_no, active, opening_balance, sort_order) VALUES (:n, :k, :b, :a, :act, :ob, (SELECT COALESCE(MAX(x.sort_order), 0) + 1 FROM bank_account x))")
+                .param("n", name).param("k", kind).param("b", bank).param("a", no).param("act", in.active() == null || in.active()).param("ob", opening).update(kh);
         long id = kh.getKey().longValue();
         audit.record("BANK_ACCOUNT", id, "CREATE", null, Map.of("name", name, "kind", kind));
         return id;
@@ -197,11 +231,72 @@ public class LedgerService {
         String name = LedgerRules.checkAccountName(in.name()), kind = LedgerRules.checkAccountKind(in.kind());
         String bank = LedgerRules.checkMemo(in.bankName(), 30), no = LedgerRules.checkMemo(in.accountNo(), 40);
         boolean active = in.active() == null || in.active();
+        long opening = LedgerRules.checkOpeningBalance(in.openingBalance());
         if (old.isDefault() && !active) throw new IllegalArgumentException("기본 통장은 사용 중지할 수 없습니다");
         checkAccountNameFree(name, id);
-        jdbc.sql("UPDATE bank_account SET name=:n, kind=:k, bank_name=:b, account_no=:a, active=:act WHERE id=:i")
-                .param("n", name).param("k", kind).param("b", bank).param("a", no).param("act", active).param("i", id).update();
-        audit.record("BANK_ACCOUNT", id, "UPDATE", Map.of("name", old.name(), "kind", old.kind(), "active", old.active()), Map.of("name", name, "kind", kind, "active", active));
+        jdbc.sql("UPDATE bank_account SET name=:n, kind=:k, bank_name=:b, account_no=:a, active=:act, opening_balance=:ob WHERE id=:i")
+                .param("n", name).param("k", kind).param("b", bank).param("a", no).param("act", active).param("ob", opening).param("i", id).update();
+        audit.record("BANK_ACCOUNT", id, "UPDATE", Map.of("name", old.name(), "kind", old.kind(), "active", old.active(), "openingBalance", old.openingBalance()),
+                Map.of("name", name, "kind", kind, "active", active, "openingBalance", opening));
+    }
+
+    /** 기록이 하나도 없는 통장만 지울 수 있다(기록이 있으면 "사용 안 함"으로 바꾼다). 기본 통장은 지울 수 없다. */
+    @Transactional
+    public void deleteAccount(long id) {
+        Account a = account(id);
+        if (a.isDefault()) throw new IllegalArgumentException("기본 통장은 지울 수 없습니다");
+        long n = jdbc.sql("SELECT COUNT(*) FROM ledger_entry WHERE account_id = :a").param("a", id).query(Long.class).single();
+        if (n > 0) throw new IllegalArgumentException("기록이 %d건 있는 통장은 지울 수 없습니다. 지우는 대신 \"사용\"을 꺼 주세요".formatted(n));
+        jdbc.sql("DELETE FROM bank_account WHERE id = :i").param("i", id).update();
+        audit.record("BANK_ACCOUNT", id, "DELETE", Map.of("name", a.name(), "kind", a.kind()), null);
+    }
+
+    // ───────────────────────── 통장 간 이체 ─────────────────────────
+
+    public record TransferInput(LocalDate date, Long fromAccountId, Long toAccountId, Long amount, String memo) {}
+
+    /**
+     * 통장 사이 돈 이동: 보내는 통장의 지출 한 줄 + 받는 통장의 수입 한 줄을 같은 transfer_id 로 묶어 기록한다.
+     * 두 줄 모두 항목은 "통장 이체"이고 수입·지출 합계·요약에는 잡히지 않는다(통장 잔액에는 반영).
+     */
+    @Transactional
+    public long addTransfer(TransferInput in, LocalDate today) {
+        if (in == null) throw new IllegalArgumentException("입력 내용이 없습니다");
+        if (in.fromAccountId() == null || in.toAccountId() == null) throw new IllegalArgumentException("보내는 통장과 받는 통장을 선택해 주세요");
+        if (in.fromAccountId().equals(in.toAccountId())) throw new IllegalArgumentException("보내는 통장과 받는 통장이 같습니다");
+        Account from = account(in.fromAccountId()), to = account(in.toAccountId());
+        if (!from.active()) throw new IllegalArgumentException("사용 중지된 통장입니다: " + from.name());
+        if (!to.active()) throw new IllegalArgumentException("사용 중지된 통장입니다: " + to.name());
+        LocalDate date = LedgerRules.checkDate(in.date(), today, "이체일");
+        long amount = LedgerRules.checkAmount(in.amount(), "이체 금액");
+        String memo = LedgerRules.checkMemo(in.memo(), 120);
+        String suffix = memo == null ? "" : " · " + memo;
+        long outId = insertTransferLine(date, "OUT", amount, from.id(), "→ " + to.name() + suffix);
+        long inId = insertTransferLine(date, "IN", amount, to.id(), "← " + from.name() + suffix);
+        jdbc.sql("UPDATE ledger_entry SET transfer_id = :t WHERE id IN (:a, :b)").param("t", outId).param("a", outId).param("b", inId).update();
+        audit.record("ACCOUNT_TRANSFER", outId, "CREATE", null, Map.of("from", from.name(), "to", to.name(), "amount", amount, "date", date));
+        return outId;
+    }
+
+    private long insertTransferLine(LocalDate date, String direction, long amount, long accountId, String memo) {
+        var kh = new GeneratedKeyHolder();
+        jdbc.sql("INSERT INTO ledger_entry (entry_date, direction, category, amount, memo, account_id) VALUES (:d, :dir, :c, :a, :m, :acc)")
+                .param("d", date).param("dir", direction).param("c", LedgerRules.TRANSFER).param("a", amount).param("m", memo).param("acc", accountId).update(kh);
+        return kh.getKey().longValue();
+    }
+
+    /** 이체의 두 줄 중 아무 줄 번호로 취소하면 두 줄이 함께 지워진다 */
+    @Transactional
+    public void cancelTransfer(long entryId) {
+        // transfer_id 가 NULL 이면 optional() 이 비어 버리므로 NULL 을 -1 로 바꿔 읽어 "없는 기록"과 "이체가 아닌 기록"을 구분한다
+        long tid = jdbc.sql("SELECT COALESCE(transfer_id, -1) FROM ledger_entry WHERE id = :i").param("i", entryId).query(Long.class).optional()
+                .orElseThrow(() -> new IllegalArgumentException("기록을 찾을 수 없습니다: " + entryId));
+        if (tid < 0) throw new IllegalArgumentException("통장 간 이체 기록이 아닙니다");
+        var lines = jdbc.sql("SELECT direction, amount, account_id FROM ledger_entry WHERE transfer_id = :t").param("t", tid)
+                .query((rs, n) -> new Object[]{rs.getString(1), rs.getLong(2), rs.getLong(3)}).list();
+        jdbc.sql("DELETE FROM ledger_entry WHERE transfer_id = :t").param("t", tid).update();
+        long amount = lines.isEmpty() ? 0 : (Long) lines.get(0)[1];
+        audit.record("ACCOUNT_TRANSFER", tid, "DELETE", Map.of("amount", amount, "lines", lines.size()), null);
     }
 
     // ───────────────────────── 선별 인력 월급 ─────────────────────────
@@ -378,7 +473,8 @@ public class LedgerService {
                           long totalIn, long totalOut, long net, List<PayRow> wages, List<PayRow> transports,
                           Long accountId, String accountName, List<AccountTotal> accounts) {}
 
-    public record AccountTotal(long accountId, String name, long in, long out) {}
+    /** in·out 은 이체를 뺀 수입·지출, transfer 는 통장 간 이체로 늘고 준 순액, balance 는 지금 잔액(시작 잔액 포함) */
+    public record AccountTotal(long accountId, String name, long in, long out, long transfer, long balance) {}
 
     /** anchor 가 속한 회계연도(시작 월은 설정 fiscal.year.start, 기본 7월)의 항목별 수입·지출 */
     public Summary summary(LocalDate anchor, Long accountId) {
@@ -389,7 +485,7 @@ public class LedgerService {
         Map<String, Long> inCat = new TreeMap<>(), outCat = new TreeMap<>();
         jdbc.sql("""
                 SELECT DATE_FORMAT(entry_date, '%Y-%m'), direction, category, SUM(amount) FROM ledger_entry
-                 WHERE entry_date BETWEEN :f AND :t AND (:a IS NULL OR account_id = :a) GROUP BY 1, 2, 3
+                 WHERE entry_date BETWEEN :f AND :t AND transfer_id IS NULL AND (:a IS NULL OR account_id = :a) GROUP BY 1, 2, 3
                 """).param("f", fy[0]).param("t", fy[1]).param("a", accountId).query((rs, n) -> {
             boolean in = "IN".equals(rs.getString(2));
             byMonth.get(rs.getString(1))[in ? 0 : 1] += rs.getLong(4);
@@ -411,10 +507,14 @@ public class LedgerService {
                 """).param("f", fm).param("t", tm).param("a", accountId).query((rs, n) -> new PayRow(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getDate(4).toLocalDate())).list();
         long in = income.stream().mapToLong(CategoryTotal::amount).sum(), out = expense.stream().mapToLong(CategoryTotal::amount).sum();
         List<AccountTotal> accounts = jdbc.sql("""
-                SELECT a.id, a.name, COALESCE(SUM(CASE WHEN e.direction = 'IN' THEN e.amount END), 0), COALESCE(SUM(CASE WHEN e.direction = 'OUT' THEN e.amount END), 0)
+                SELECT a.id, a.name, COALESCE(SUM(CASE WHEN e.direction = 'IN' AND e.transfer_id IS NULL THEN e.amount END), 0), COALESCE(SUM(CASE WHEN e.direction = 'OUT' AND e.transfer_id IS NULL THEN e.amount END), 0),
+                       COALESCE(SUM(CASE WHEN e.transfer_id IS NOT NULL THEN CASE WHEN e.direction = 'IN' THEN e.amount ELSE -e.amount END END), 0)
                   FROM bank_account a LEFT JOIN ledger_entry e ON e.account_id = a.id AND e.entry_date BETWEEN :f AND :t
                  GROUP BY a.id, a.name, a.sort_order, a.active HAVING a.active = TRUE OR COUNT(e.id) > 0 ORDER BY a.sort_order, a.id
-                """).param("f", fy[0]).param("t", fy[1]).query((rs, n) -> new AccountTotal(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4))).list();
+                """).param("f", fy[0]).param("t", fy[1]).query((rs, n) -> new AccountTotal(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), 0)).list();
+        Map<Long, Long> balances = new HashMap<>();
+        accounts().forEach(a -> balances.put(a.id(), a.balance()));
+        accounts = accounts.stream().map(t -> new AccountTotal(t.accountId(), t.name(), t.in(), t.out(), t.transfer(), balances.getOrDefault(t.accountId(), 0L))).toList();
         return new Summary(fy[0], fy[1], months, income, expense, in, out, in - out, wages, transports,
                 filter == null ? null : filter.id(), filter == null ? null : filter.name(), accounts);
     }

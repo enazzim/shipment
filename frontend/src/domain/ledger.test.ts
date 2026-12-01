@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LedgerStore, checkAccountKind, checkAccountName, checkCategory, checkDate, checkMonth, endOfMonth, fiscalYear, type TransportFact } from './ledger';
+import { LedgerStore, checkAccountKind, checkAccountName, checkCategory, checkOpeningBalance, checkDate, checkMonth, endOfMonth, fiscalYear, type TransportFact } from './ledger';
 
 const msg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
 const TODAY = '2026-11-22';
@@ -183,5 +183,79 @@ describe('통장 여러 개', () => {
     expect(all.accounts.map(a => [a.name, a.out])).toEqual([['법인통장', 1_900_000], ['개인통장-반장', 1_900_000]]);
     const one = s.summary('2026-10-31', p);
     expect([one.totalOut, one.accountName, one.wages.length]).toEqual([1_900_000, '개인통장-반장', 1]);
+  });
+});
+
+describe('통장 삭제·시작 잔액·통장 간 이체', () => {
+  const acc = (o: Partial<{ name: string; openingBalance: number | null }> = {}) =>
+    ({ name: '개인통장', kind: 'PERSONAL', bankName: '', accountNo: '', active: true, openingBalance: null as number | null, ...o });
+
+  it('시작 잔액 검증', () => {
+    expect(checkOpeningBalance(null)).toBe(0);
+    expect(checkOpeningBalance(-5000)).toBe(-5000);
+    expect(msg(() => checkOpeningBalance(1.5))).toContain('정수');
+    expect(msg(() => checkOpeningBalance(100_000_000_001))).toContain('너무 큽니다');
+    expect(msg(() => checkCategory('통장 이체'))).toContain('이체 기능');
+  });
+
+  it('통장 삭제: 기록이 없을 때만, 기본 통장은 불가', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    expect(msg(() => s.deleteAccount(1))).toContain('기본 통장');
+    s.addEntry({ ...entry({ direction: 'OUT', category: '기타 지출', amount: 1000 }), accountId: p });
+    expect(msg(() => s.deleteAccount(p))).toContain('1건');
+    const q = s.addAccount(acc({ name: '쓰지 않는 통장' }));
+    s.deleteAccount(q);
+    expect(s.listAccounts().map(a => a.name)).toEqual(['법인통장', '개인통장']);
+  });
+
+  it('잔액 = 시작 잔액 + 입출금, 통장을 고르면 줄마다 잔액(조회 시작일 전 포함)', () => {
+    const s = store();
+    const p = s.addAccount(acc({ openingBalance: 100_000 }));
+    s.addEntry({ ...entry({ entryDate: '2026-10-20', direction: 'IN', category: '찬조금', amount: 50_000 }), accountId: p });   // 조회 시작 전
+    s.addEntry({ ...entry({ entryDate: '2026-11-03', direction: 'OUT', category: '기타 지출', amount: 30_000 }), accountId: p });
+    s.addEntry({ ...entry({ entryDate: '2026-11-04', direction: 'OUT', category: '기타 지출', amount: 20_000 }), accountId: p });
+    expect(s.listAccounts().find(a => a.id === p)!.balance).toBe(100_000);   // 100000 + 50000 − 30000 − 20000
+    const l = s.listEntries('2026-11-01', '2026-11-30', null, null, p);
+    expect(l.rows.map(r => [r.entryDate, r.balance])).toEqual([['2026-11-04', 100_000], ['2026-11-03', 120_000]]);
+    // 구분 필터가 있으면 잔액 계산이 어긋나므로 비운다
+    expect(s.listEntries('2026-11-01', '2026-11-30', 'OUT', null, p).rows.every(r => r.balance == null)).toBe(true);
+    expect(s.listEntries('2026-11-01', '2026-11-30').rows.every(r => r.balance == null)).toBe(true);
+  });
+
+  it('통장 간 이체: 두 줄이 묶여 잔액만 옮기고 합계·요약에서는 빠진다', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    s.addEntry({ ...entry({ direction: 'IN', category: '찬조금', amount: 500_000 }), accountId: 1 });
+    const t = s.addTransfer({ date: '2026-11-10', fromAccountId: 1, toAccountId: p, amount: 200_000, memo: '경비' });
+    const all = s.listEntries('2026-11-01', '2026-11-30');
+    expect(all.rows.length).toBe(3);
+    expect([all.totalIn, all.totalOut, all.transferIn, all.transferOut]).toEqual([500_000, 0, 200_000, 200_000]);
+    const accs = s.listAccounts();
+    expect([accs.find(a => a.id === 1)!.balance, accs.find(a => a.id === p)!.balance]).toEqual([300_000, 200_000]);
+    const sum = s.summary('2026-11-30');
+    expect([sum.totalIn, sum.totalOut]).toEqual([500_000, 0]);
+    expect(sum.accounts.map(a => [a.name, a.transfer, a.balance])).toEqual([['법인통장', -200_000, 300_000], ['개인통장', 200_000, 200_000]]);
+    // 이체 줄은 고치거나 지울 수 없고, 어느 줄로 취소해도 둘 다 사라진다
+    const lines = all.rows.filter(r => r.transfer);
+    expect(lines.every(r => r.category === '통장 이체')).toBe(true);
+    expect(msg(() => s.deleteEntry(lines[0].id))).toContain('이체');
+    expect(msg(() => s.updateEntry(lines[0].id, entry()))).toContain('이체');
+    s.cancelTransfer(lines[1].id === t ? lines[0].id : lines[1].id);
+    expect(s.listEntries('2026-11-01', '2026-11-30').rows.length).toBe(1);
+    expect(s.listAccounts().find(a => a.id === p)!.balance).toBe(0);
+  });
+
+  it('이체 입력 검증', () => {
+    const s = store();
+    const p = s.addAccount(acc());
+    const base = { date: '2026-11-10', fromAccountId: 1, toAccountId: p, amount: 1000, memo: '' };
+    expect(msg(() => s.addTransfer({ ...base, toAccountId: null }))).toContain('선택');
+    expect(msg(() => s.addTransfer({ ...base, toAccountId: 1 }))).toContain('같습니다');
+    expect(msg(() => s.addTransfer({ ...base, amount: 0 }))).toContain('1원 이상');
+    expect(msg(() => s.addTransfer({ ...base, date: '2027-01-01' }))).toContain('이체일');
+    s.updateAccount(p, { ...acc(), active: false });
+    expect(msg(() => s.addTransfer(base))).toContain('사용 중지');
+    expect(msg(() => s.cancelTransfer(9999))).toContain('찾을 수 없습니다');
   });
 });

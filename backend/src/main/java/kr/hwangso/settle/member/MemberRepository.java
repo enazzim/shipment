@@ -19,7 +19,8 @@ public class MemberRepository {
             rs.getString("bank_name"), rs.getString("bank_account"), rs.getString("phone"),
             rs.getString("status"), toLocal(rs.getDate("joined_at")), toLocal(rs.getDate("withdrawn_at")),
             rs.getLong("entry_fee_paid"), rs.getBoolean("transport_applied"), rs.getString("transporter_name"),
-            rs.getString("last_fee_month"), rs.getInt("sort_order"));
+            rs.getString("last_fee_month"), rs.getInt("sort_order"),
+            (Long) rs.getObject("entry_fee_account_id", Long.class));
 
     private final JdbcClient jdbc;
 
@@ -33,14 +34,15 @@ public class MemberRepository {
 
     public List<Member> findAll(boolean includeWithdrawn) {
         return jdbc.sql("""
-                SELECT * FROM member
+                SELECT member.*, (SELECT e.account_id FROM ledger_entry e WHERE e.member_id = member.id AND e.category = '입회비' ORDER BY e.id LIMIT 1) AS entry_fee_account_id
+                  FROM member
                  WHERE (:all OR status = 'ACTIVE')
                  ORDER BY sort_order, member_no, id
                 """).param("all", includeWithdrawn).query(MAPPER).list();
     }
 
     public Optional<Member> findById(long id) {
-        return jdbc.sql("SELECT * FROM member WHERE id = :id").param("id", id).query(MAPPER).optional();
+        return jdbc.sql("SELECT member.*, (SELECT e.account_id FROM ledger_entry e WHERE e.member_id = member.id AND e.category = '입회비' ORDER BY e.id LIMIT 1) AS entry_fee_account_id FROM member WHERE id = :id").param("id", id).query(MAPPER).optional();
     }
 
     public long insert(Member m) {

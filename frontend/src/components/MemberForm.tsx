@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Api } from '../api/client';
 import type { Member, MemberHistory } from '../domain/types';
+import type { Account } from '../domain/ledger';
 import {
   draftFrom, emptyDraft, errorMessage, toMemberInput, validateDraft, type MemberDraft,
 } from '../domain/member';
@@ -20,6 +21,8 @@ interface Props {
 export function MemberForm({ api, member, onDone, onCancel }: Props) {
   const [d, setD] = useState<MemberDraft | null>(member ? draftFrom(member) : null);
   const [history, setHistory] = useState<MemberHistory[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  useEffect(() => { api.ledgerAccounts().then(setAccounts).catch(() => setAccounts([])); }, [api]);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -74,6 +77,12 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
         <label>입금 은행{text('bankName', { placeholder: '농협' })}</label>
         <label className="wide">입금 계좌{text('bankAccount')}</label>
         <label>입회비 납부액(원){text('entryFeePaid', { inputMode: 'numeric' })}</label>
+        <label>입회비 입금 통장
+          <select aria-label="입회비 입금 통장" value={d.entryFeeAccountId} onChange={e => set('entryFeeAccountId', e.target.value)}>
+            <option value="">기본 통장</option>
+            {accounts.map(a => <option key={a.id} value={a.id} disabled={!a.active && String(a.id) !== d.entryFeeAccountId}>{a.name}{a.active ? '' : ' (사용 안 함)'}</option>)}
+          </select>
+        </label>
         <label>표시 순서{text('sortOrder', { inputMode: 'numeric' })}</label>
         <label className="check inline">
           <input type="checkbox" checked={d.transportApplied} onChange={e => set('transportApplied', e.target.checked)} /> 농가→선별장 운송 이용

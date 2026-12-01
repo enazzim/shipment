@@ -33,7 +33,7 @@ public class MemberService {
         ensureNumberFree(m.memberNo(), 0);
         if (m.sortOrder() <= 0) m = withSortOrder(m, repo.nextSortOrder());
         long id = repo.insert(m);
-        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid());
+        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
         return id;
     }
 
@@ -45,7 +45,7 @@ public class MemberService {
         if ("ACTIVE".equals(old.status())) ensureNumberFree(m.memberNo(), id);
         if (m.sortOrder() <= 0) m = withSortOrder(m, old.sortOrder());
         repo.update(id, m);
-        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid());
+        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
     }
 
     private void ensureNumberFree(int memberNo, long excludeId) {
@@ -57,27 +57,41 @@ public class MemberService {
     private static Member withSortOrder(Member m, int sortOrder) {
         return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(),
                 m.bankName(), m.bankAccount(), m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(),
-                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder);
+                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder, m.entryFeeAccountId());
     }
 
-    /** 입회비 납부액을 법인통장 장부(수입)에 한 줄로 맞춘다. 0원이면 장부 줄을 지운다. */
-    private void syncEntryFee(long memberId, String name, LocalDate date, long amount) {
+    /** 입회비로 고를 수 있는 통장: 사용 중이어야 한다(이미 그 통장에 있는 기록을 고치는 경우는 허용). */
+    private long entryFeeAccount(Long wanted, Long current) {
+        if (wanted == null) {
+            if (current != null) return current;   // 비우면 기존 통장 유지
+            return jdbc.sql("SELECT id FROM bank_account WHERE is_default = TRUE ORDER BY id LIMIT 1").query(Long.class).single();
+        }
+        var row = jdbc.sql("SELECT name, active FROM bank_account WHERE id = :i").param("i", wanted)
+                .query((rs, n) -> new Object[]{rs.getString(1), rs.getBoolean(2)}).optional()
+                .orElseThrow(() -> new IllegalArgumentException("통장을 찾을 수 없습니다: " + wanted));
+        if (!(Boolean) row[1] && !wanted.equals(current)) throw new IllegalArgumentException("사용 중지된 통장입니다: " + row[0]);
+        return wanted;
+    }
+
+    /** 입회비 납부액을 장부(수입)에 한 줄로 맞춘다(통장을 고르지 않으면 기본 통장). 0원이면 장부 줄을 지운다. */
+    private void syncEntryFee(long memberId, String name, LocalDate date, long amount, Long accountId) {
         var existing = jdbc.sql("SELECT id FROM ledger_entry WHERE member_id = :m AND category = :c ORDER BY id LIMIT 1")
                 .param("m", memberId).param("c", ENTRY_FEE_CATEGORY).query(Long.class).optional();
+        Long currentAccount = existing.isEmpty() ? null : jdbc.sql("SELECT account_id FROM ledger_entry WHERE id = :i").param("i", existing.get()).query(Long.class).single();
         if (amount <= 0) {
             existing.ifPresent(lid -> jdbc.sql("DELETE FROM ledger_entry WHERE id = :id").param("id", lid).update());
             return;
         }
         if (existing.isPresent()) {
-            jdbc.sql("UPDATE ledger_entry SET amount = :a, memo = :memo WHERE id = :id")
-                    .param("a", amount).param("memo", "입회비 - " + name).param("id", existing.get()).update();
+            jdbc.sql("UPDATE ledger_entry SET amount = :a, memo = :memo, account_id = :acc WHERE id = :id")
+                    .param("acc", entryFeeAccount(accountId, currentAccount)).param("a", amount).param("memo", "입회비 - " + name).param("id", existing.get()).update();
         } else {
             jdbc.sql("""
-                    INSERT INTO ledger_entry (entry_date, direction, category, amount, member_id, memo)
-                    VALUES (:d, 'IN', :c, :a, :m, :memo)
+                    INSERT INTO ledger_entry (entry_date, direction, category, amount, member_id, memo, account_id)
+                    VALUES (:d, 'IN', :c, :a, :m, :memo, :acc)
                     """)
                     .param("d", date).param("c", ENTRY_FEE_CATEGORY).param("a", amount)
-                    .param("m", memberId).param("memo", "입회비 - " + name).update();
+                    .param("m", memberId).param("memo", "입회비 - " + name).param("acc", entryFeeAccount(accountId, null)).update();
         }
     }
 
