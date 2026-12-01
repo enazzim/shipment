@@ -42,6 +42,9 @@ interface Props {
 
 type Pos = { r: number; c: number };
 
+/** 칸 폭 고정(px). 숫자를 입력하거나 값이 바뀌어도 칸이 늘었다 줄었다 하지 않게 표를 고정 폭으로 그린다(styles.css 의 .xgrid table 과 맞춘다) */
+const ROW_HEAD_W = 150, COL_W = 80, TOTAL_W = 90;
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalLabel = '합계', flags, marks, maxValue, onNotice, jumpTo }: Props) {
@@ -116,6 +119,7 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
       else if (e.key === 'Tab') { e.preventDefault(); finishEdit(0, e.shiftKey ? -1 : 1); }
       else if (e.key === 'Escape') { setEditing(null); rootRef.current?.focus(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); finishEdit(e.key === 'ArrowDown' ? 1 : -1, 0); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); finishEdit(0, e.key === 'ArrowRight' ? 1 : -1); }   // 숫자만 넣는 칸이라 글자 커서 이동 대신 확정하고 옆 칸으로
       return;
     }
     const ctrl = e.ctrlKey || e.metaKey;
@@ -203,7 +207,12 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
       onMouseUp={() => setDragging(false)}
       onMouseLeave={() => setDragging(false)}
     >
-      <table>
+      <table style={{ width: ROW_HEAD_W + columns.length * COL_W + TOTAL_W }}>
+        <colgroup>
+          <col style={{ width: ROW_HEAD_W }} />
+          {columns.map(col => <col key={col.key} style={{ width: COL_W }} />)}
+          <col style={{ width: TOTAL_W }} />
+        </colgroup>
         <thead>
           <tr>
             <th className="rowhead">회원</th>
