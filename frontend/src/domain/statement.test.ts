@@ -15,7 +15,7 @@ function sample(extra: Partial<OutletLine>[] = []): Preview {
     ...extra.map(e => ({ code: 'SPECIAL', name: '특', group: 'MARKET_GRADE' as const, inputQty: 3, boxesPerUnit: 1, unitPrice: 6000, commissionExcluded: false, ...e })),
   ];
   const result = calculate({ lines, packingBoxesUsed: 2, transportApplied: false, extras: [] });
-  return { receiptId: 1, memberId: 1, memberName: '김황소', memberNo: 1, receiptDate: '2026-10-30', settleDate: '2026-11-06', appliedPrices: {}, priceSource: {}, result, rates: DEFAULT_RATES, warnings: [] };
+  return { receiptIds: [1], memberId: 1, memberName: '김황소', memberNo: 1, periodFrom: '2026-10-30', periodTo: '2026-10-30', settleDate: '2026-11-06', auctionFrom: '2026-10-30', auctionTo: '2026-11-06', appliedPrices: {}, priceSource: {}, result, rates: DEFAULT_RATES, warnings: [] };
 }
 
 describe('정산서 문서(서버 StatementService 와 같은 규칙)', () => {

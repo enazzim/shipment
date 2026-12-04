@@ -24,11 +24,11 @@ public final class SettlementRules {
 
     private SettlementRules() {}
 
-    /** 정산일(없으면 오늘). 입고일보다 앞서거나 너무 먼 미래면 거부. */
+    /** 정산일(없으면 오늘). 마지막 선별일보다 앞서거나 너무 먼 미래면 거부. */
     public static LocalDate checkSettleDate(LocalDate settle, LocalDate receiptDate, LocalDate today) {
         LocalDate d = settle != null ? settle : today;
         if (d.isBefore(receiptDate)) {
-            throw new IllegalArgumentException("정산일(%s)이 입고일(%s)보다 앞입니다".formatted(d, receiptDate));
+            throw new IllegalArgumentException("정산일(%s)이 선별일(%s)보다 앞입니다".formatted(d, receiptDate));
         }
         if (d.isAfter(today.plusDays(MAX_FUTURE_DAYS))) {
             throw new IllegalArgumentException("정산일(%s)이 오늘로부터 %d일보다 뒤입니다. 날짜를 확인해 주세요".formatted(d, MAX_FUTURE_DAYS));

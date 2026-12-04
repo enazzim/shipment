@@ -24,8 +24,8 @@ public class ReceiptController {
 
     @PutMapping("/grid")
     public ReceiptGrid save(@RequestBody ReceiptGrid.SaveRequest req) {
-        service.save(req);
-        return service.grid(req.date(), req.seq());
+        List<String> notices = service.save(req);
+        return service.grid(req.date(), req.seq()).withNotices(notices);
     }
 
     /** 최근 입력 현황(날짜·회차별 회원 수·환산 박스) */

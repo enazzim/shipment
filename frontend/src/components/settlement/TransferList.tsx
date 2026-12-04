@@ -54,10 +54,11 @@ export function TransferList({ api }: { api: Api }) {
               <td>{r.bankName ?? ''}</td>
               <td className={r.missingAccount ? 'bad' : undefined}>{r.missingAccount ? '계좌 없음' : r.bankAccount ?? ''}</td>
               <td className="num">{r.amount > 0 ? won(r.amount) : '-'}</td>
-              <td>{transferLabel(r.kind, r.overpaid)}{r.paidBefore > 0 && r.amount > 0 ? ` (입금액 ${won(r.payout)} − 이미 ${won(r.paidBefore)})` : ''}</td>
+              <td>{r.needsResettle && <b className="bad">재정산 필요 · </b>}{transferLabel(r.kind, r.overpaid)}{r.paidBefore > 0 && r.amount > 0 ? ` (입금액 ${won(r.payout)} − 이미 ${won(r.paidBefore)})` : ''}</td>
               <td><input type="checkbox" aria-label={`${r.memberName} 정산서 발송`} checked={r.sent}
                 onChange={e => void run(() => api.setSent(r.settlementId, e.target.checked))} /></td>
-              <td><input type="checkbox" aria-label={`${r.memberName} 이체 완료`} checked={r.transferred} disabled={r.amount === 0 && !r.transferred}
+              <td><input type="checkbox" aria-label={`${r.memberName} 이체 완료`} checked={r.transferred} disabled={(r.amount === 0 && !r.transferred) || (r.needsResettle && !r.transferred)}
+                title={r.needsResettle && !r.transferred ? '선별 수량을 고쳤습니다. 재정산한 뒤 입금 처리할 수 있습니다' : undefined}
                 onChange={e => void run(() => api.setTransferred(r.settlementId, e.target.checked))} /></td>
             </tr>
           ))}

@@ -131,7 +131,7 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
       setGrid(g);
       setDirty(false);
       const n = values.filter(row => row.some(v => v > 0)).length;
-      setMsg(`${n}명의 선별을 저장했습니다 (${new Date().toLocaleTimeString('ko-KR')})`);
+      setMsg(`${n}명의 선별을 저장했습니다 (${new Date().toLocaleTimeString('ko-KR')})${g.notices?.length ? ' ' + g.notices.join(' ') : ''}`);
       setDaysVersion(v => v + 1);
     } catch (e) {
       setErr(errorMessage(e)); setMsg('');

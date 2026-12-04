@@ -39,7 +39,7 @@ export function docFromPreview(p: Preview, outlets: Outlet[], issuer: string, ex
     settlementId: extra?.settlementId ?? null,
     revision: extra?.revision ?? 1,
     status,
-    memberNo: p.memberNo, memberName: p.memberName, receiptDate: p.receiptDate, settleDate: p.settleDate, issuerName: issuer,
+    memberNo: p.memberNo, memberName: p.memberName, receiptDate: p.periodFrom, settleDate: p.settleDate, issuerName: issuer,
     outlets: outlets.map(o => {
       const l = byCode.get(o.code);
       if (!l) return { name: o.name, boxes: null, price: null, amount: null, remark: null };

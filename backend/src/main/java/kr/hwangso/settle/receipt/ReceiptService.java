@@ -34,7 +34,13 @@ public class ReceiptService {
 
     private record ReceiptHead(long id, long memberId, String status, int packingBoxes, String memo) {}
 
-    private static final String HEAD_COLS = "id, member_id, status, packing_boxes, memo";
+    /** status 는 '입금(이체 완료)까지 끝난 정산에 들어 있으면' SETTLED(잠김), 아니면 OPEN. 정산만 되고 입금 전이면 고칠 수 있다. */
+    private static final String HEAD_COLS = """
+            id, member_id,
+            CASE WHEN EXISTS (SELECT 1 FROM settlement_receipt sr JOIN settlement s ON s.id = sr.settlement_id
+                               WHERE sr.receipt_id = receipt.id AND s.status = 'CONFIRMED' AND s.transferred_at IS NOT NULL)
+                 THEN 'SETTLED' ELSE 'OPEN' END AS status,
+            packing_boxes, memo""";
 
     private static ReceiptHead headOf(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new ReceiptHead(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getString(5));
@@ -130,7 +136,8 @@ public class ReceiptService {
      * 전체를 먼저 검증해서 하나라도 틀리면 아무것도 저장하지 않는다.
      */
     @Transactional
-    public void save(ReceiptGrid.SaveRequest req) {
+    public List<String> save(ReceiptGrid.SaveRequest req) {
+        List<String> notices = new ArrayList<>();
         Map<String, Outlet> byCode = master.outletsByCode();
         Map<String, ReceiptRules.OutletInfo> info = byCode.entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> new ReceiptRules.OutletInfo(e.getValue().name(), e.getValue().active())));
@@ -138,7 +145,7 @@ public class ReceiptService {
                 .collect(Collectors.toMap(Member::id, m -> "%d번 %s".formatted(m.memberNo(), m.name())));
         int maxQty = Integer.parseInt(master.setting("receipt.check.maxQty", String.valueOf(ReceiptCheckRules.DEFAULTS.maxQty())));
         ReceiptRules.validate(req, info, active, maxQty);
-        if (req.rows() == null) return;
+        if (req.rows() == null) return notices;
 
         for (ReceiptGrid.SaveRow row : req.rows()) {
             Optional<ReceiptHead> existing = jdbc.sql("SELECT " + HEAD_COLS + """
@@ -155,7 +162,7 @@ public class ReceiptService {
             if (existing.isPresent() && "SETTLED".equals(existing.get().status())) {
                 if (!ReceiptRules.sameOverRequested(stored, storedPacking, row)
                         || !ReceiptRules.sameMemo(storedMemo, row)) {
-                    throw new IllegalArgumentException("%s 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요"
+                    throw new IllegalArgumentException("%s 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 이체 목록에서 '이체 완료' 표시를 풀거나, 재정산으로 고쳐 주세요"
                             .formatted(active.get(row.memberId())));
                 }
                 continue;
@@ -176,7 +183,15 @@ public class ReceiptService {
             boolean becomesEmpty = afterPacking == 0 && after.isEmpty() && afterMemo.isEmpty();
             if (becomesEmpty) {
                 long id = existing.orElseThrow().id();
-                jdbc.sql("DELETE FROM receipt WHERE id = :id").param("id", id).update();
+                long linked = jdbc.sql("SELECT COUNT(*) FROM settlement_receipt WHERE receipt_id = :id").param("id", id).query(Long.class).single();
+                if (linked > 0) {
+                    // 정산 기록이 걸려 있는 건은 지우지 않고 비운다(정산 기록은 그대로 남는다)
+                    jdbc.sql("DELETE FROM receipt_line WHERE receipt_id = :id").param("id", id).update();
+                    jdbc.sql("UPDATE receipt SET packing_boxes = 0, memo = NULL WHERE id = :id").param("id", id).update();
+                    flagResettle(id, active.get(row.memberId()), notices);
+                } else {
+                    jdbc.sql("DELETE FROM receipt WHERE id = :id").param("id", id).update();
+                }
                 audit.record("RECEIPT", id, "DELETE", auditMap(req, row.memberId(), before), null);
                 continue;
             }
@@ -211,9 +226,21 @@ public class ReceiptService {
                     }
                 }
             }
+            if (existing.isPresent()) flagResettle(receiptId, active.get(row.memberId()), notices);
             audit.record("RECEIPT", receiptId, existing.isPresent() ? "UPDATE" : "CREATE",
                     existing.isPresent() ? auditMap(req, row.memberId(), before) : null, auditMap(req, row.memberId(), now));
         }
+        return notices;
+    }
+
+    /** 정산만 되고 입금 전인 선별 건을 고쳤으면 그 정산에 '재정산 필요'를 붙인다(재정산하기 전에는 입금 처리할 수 없다). */
+    private void flagResettle(long receiptId, String who, List<String> notices) {
+        int n = jdbc.sql("""
+                UPDATE settlement s JOIN settlement_receipt sr ON sr.settlement_id = s.id
+                   SET s.needs_resettle = TRUE
+                 WHERE sr.receipt_id = :r AND s.status = 'CONFIRMED' AND s.needs_resettle = FALSE
+                """).param("r", receiptId).update();
+        if (n > 0) notices.add("%s 님은 이미 정산된 선별을 고쳤습니다. 정산의 '확정 내역'에서 재정산해 주세요(재정산 전에는 입금 처리할 수 없습니다).".formatted(who));
     }
 
     private Map<String, Integer> storedLines(long receiptId) {

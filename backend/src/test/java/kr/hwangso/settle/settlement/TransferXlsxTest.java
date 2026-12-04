@@ -15,7 +15,7 @@ class TransferXlsxTest {
 
     private static SettlementService.Transfer t(int no, String name, String bank, String acct, long amount, boolean done, String kind) {
         boolean missing = amount > 0 && (acct == null || acct.isBlank());
-        return new SettlementService.Transfer(no, no, name, bank, acct, amount, false, done, amount, 0, 0, kind, missing);
+        return new SettlementService.Transfer(no, no, name, bank, acct, amount, false, done, amount, 0, 0, kind, missing, false);
     }
 
     private static final List<SettlementService.Transfer> ALL = List.of(

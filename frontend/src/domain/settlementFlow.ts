@@ -1,5 +1,5 @@
 import { addDays } from './date';
-import type { ExtraDeduction, OutletGroup, PreviousSettlement, TransferKind } from './types';
+import type { ExtraDeduction, MemberOption, OutletGroup, PendingReceipt, PreviousSettlement, TransferKind } from './types';
 
 // 정산 요청 검증·이체 금액 계산. 서버 SettlementRules 와 같은 규칙·같은 메시지(데모 모드와 화면 미리 검사용).
 
@@ -12,15 +12,15 @@ export const MAX_REASON = 200;
 
 const fmt = (n: number) => n.toLocaleString('ko-KR');
 
-/** 정산일(없으면 오늘). 입고일보다 앞서거나 너무 먼 미래면 Error. */
+/** 정산일(없으면 오늘). 마지막 선별일보다 앞서거나 너무 먼 미래면 Error. */
 export function checkSettleDate(settle: string | null | undefined, receiptDate: string, today: string): string {
   const d = settle || today;
-  if (d < receiptDate) throw new Error(`정산일(${d})이 입고일(${receiptDate})보다 앞입니다`);
+  if (d < receiptDate) throw new Error(`정산일(${d})이 선별일(${receiptDate})보다 앞입니다`);
   if (d > addDays(today, MAX_FUTURE_DAYS)) throw new Error(`정산일(${d})이 오늘로부터 ${MAX_FUTURE_DAYS}일보다 뒤입니다. 날짜를 확인해 주세요`);
   return d;
 }
 
-/** 직접 입력 시세: 이 입고에 있는 출고처만, 1 ~ 10,000,000 원 */
+/** 직접 입력 시세: 이 정산에 있는 출고처만, 1 ~ 10,000,000 원 */
 export function checkOverrides(overrides: Record<string, number> | undefined, receiptOutlets: Record<string, { name: string }>): void {
   for (const [code, v] of Object.entries(overrides ?? {})) {
     const o = receiptOutlets[code];
@@ -57,6 +57,40 @@ export function cleanReason(reason: string | null | undefined): string | null {
   const t = reason.trim();
   if (t.length > MAX_REASON) throw new Error(`사유는 ${MAX_REASON}자 이하로 입력해 주세요`);
   return t;
+}
+
+// ───────────── 일괄 정산(서버 BatchRules 와 같은 규칙) ─────────────
+
+export const MAX_AUCTION_DAYS = 120;
+export const MAX_BATCH_RECEIPTS = 2000;
+
+/** 평균 시세에 쓰는 공판 결과 기간: 시작 ≤ 종료, 120일 이내 */
+export function checkAuctionPeriod(from: string | null | undefined, to: string | null | undefined): void {
+  if (!from || !to) throw new Error('공판 결과 기간을 입력해 주세요');
+  if (to < from) throw new Error('공판 결과 기간의 종료일이 시작일보다 앞입니다');
+  if (addDays(from, MAX_AUCTION_DAYS) < to) throw new Error(`공판 결과 기간은 ${MAX_AUCTION_DAYS}일 이내로 지정해 주세요`);
+}
+
+/** 선별·판매 수량 대조 한 줄. diff = 선별 박스 − 판매 박스 */
+export interface Reconcile { code: string; name: string; selectedBoxes: number; auctionBoxes: number; diff: number }
+
+/** 등급별로 정산 기간 선별 박스 합과 공판 결과 판매 수량 합을 나란히(둘 다 0 인 등급은 뺀다). names 는 표시 순서. */
+export function reconcile(names: [string, string][], selected: Record<string, number>, auction: Record<string, number>): Reconcile[] {
+  const out: Reconcile[] = [];
+  for (const [code, name] of names) {
+    const s = selected[code] ?? 0, a = auction[code] ?? 0;
+    if (s === 0 && a === 0) continue;
+    out.push({ code, name, selectedBoxes: s, auctionBoxes: a, diff: s - a });
+  }
+  return out;
+}
+
+/** 차이가 있으면 한 줄 안내(경고만 — 정산은 막지 않는다). 없으면 null */
+export function reconcileWarning(r: Reconcile): string | null {
+  if (r.diff === 0) return null;
+  return r.diff > 0
+    ? `${r.name}: 선별 ${fmt(r.selectedBoxes)}박스 중 판매 결과가 ${fmt(r.auctionBoxes)}박스뿐입니다(아직 안 팔린 물량이거나 공판장 결과 입력이 빠졌을 수 있습니다).`
+    : `${r.name}: 판매 결과 ${fmt(r.auctionBoxes)}박스가 선별 ${fmt(r.selectedBoxes)}박스보다 ${fmt(-r.diff)}박스 많습니다(다른 정산 기간의 판매가 섞였거나 선별 입력이 빠졌을 수 있습니다).`;
 }
 
 // ───────────── 이체 금액 ─────────────
@@ -101,4 +135,48 @@ export function resettleImpact(newPayout: number, previous: PreviousSettlement):
     case 'SAME': return `이미 ${fmt(previous.paidSoFar)}원을 이체했고 새 입금액과 같아 추가로 이체할 금액이 없습니다.`;
     default: return '';
   }
+}
+
+// ───────────── 일괄 정산 화면: 선별일별 선택, 회원별 옵션 ─────────────
+
+/** 미정산 선별을 선별일별로 묶는다(선별 결과가 있는 건만). 날짜 오름차순. */
+export interface PendingDay { date: string; receiptIds: number[]; members: number; boxes: number }
+
+export function groupPendingByDate(pending: PendingReceipt[]): PendingDay[] {
+  const by = new Map<string, PendingDay>();
+  for (const p of pending) {
+    if (p.lines <= 0) continue;
+    const d = by.get(p.receiptDate) ?? { date: p.receiptDate, receiptIds: [], members: 0, boxes: 0 };
+    d.receiptIds.push(p.receiptId); d.members += 1; d.boxes += p.sortedBoxes;
+    by.set(p.receiptDate, d);
+  }
+  return [...by.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** 대금이 아직 안 들어온 날(제외한 날)을 뺀, 이번에 정산할 선별 건 */
+export const selectedReceiptIds = (days: PendingDay[], excludedDates: string[]): number[] =>
+  days.filter(d => !excludedDates.includes(d.date)).flatMap(d => d.receiptIds);
+
+/** 회원별 정산 옵션(화면 입력 상태) */
+export interface MemberOpt {
+  chargeFee?: boolean; includeIncu?: boolean;
+  manual: { memo: string; amount: string }[];
+  excluded: string[]; reason: string;
+}
+
+export const emptyOpt = (): MemberOpt => ({ manual: [], excluded: [], reason: '' });
+
+/** 사유와 금액이 모두 있는 줄만 수기 공제로 보낸다(여러 줄) */
+export const manualDeductionsOf = (rows: MemberOpt['manual']): ExtraDeduction[] =>
+  rows.filter(r => r.memo.trim() && Number(r.amount) > 0).map(r => ({ type: 'MANUAL' as const, memo: r.memo.trim(), amount: Number(r.amount) }));
+
+/** 기본값과 다른 회원만 서버에 보낸다. 바꾼 것이 없으면 null */
+export function toMemberOption(memberId: number, o: MemberOpt | undefined): MemberOption | null {
+  if (!o) return null;
+  const manual = manualDeductionsOf(o.manual);
+  if (o.chargeFee === undefined && o.includeIncu === undefined && manual.length === 0 && o.excluded.length === 0) return null;
+  return {
+    memberId, chargeFee: o.chargeFee ?? null, includeIncu: o.includeIncu ?? null,
+    manualDeductions: manual, commissionExcludedCodes: o.excluded, reason: o.reason.trim() || null,
+  };
 }

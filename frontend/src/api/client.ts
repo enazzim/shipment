@@ -1,7 +1,7 @@
 import type {
   GridRow, Issuer, IssuerInput, MasterSettings, Member, MemberHistory, MemberInput, Outlet, OutletAdmin, OutletInput,
   PendingReceipt, Preview, RateInput, RateMeta, RateRow, ReceiptDay, ReceiptGrid, ExtraDeduction, StatusChangeReq, WithdrawCheck,
-  BatchRequest, BatchResult, SettlementListed, TransferRow,
+  BatchConfirm, BatchPreview, BatchRequest, SettlementListed, TransferRow,
 } from '../domain/types';
 import { docFromPreview, statementNote, type StatementDoc } from '../domain/statement';
 import {
@@ -17,7 +17,8 @@ import {
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
 import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type SettleFact, type Yearly } from '../domain/report';
 import {
-  checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
+  MAX_BATCH_RECEIPTS, checkAuctionPeriod, checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar,
+  reconcile, reconcileWarning, transferInfo,
 } from '../domain/settlementFlow';
 import { DEFAULT_CHECK, cleanMemo, isEmptyRow, sameMemo, sameOverRequested, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
 import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft } from '../domain/master';
@@ -35,8 +36,12 @@ export interface Market { id: number; name: string; active: boolean }
 export interface WeekPrices { weekStart: string; prices: Record<string, number> }
 
 export interface PreviewRequest {
-  receiptId: number;
+  /** 한 회원의 선별 건들(여러 선별일) */
+  receiptIds: number[];
   settleDate?: string;
+  /** 평균 시세에 쓸 공판 결과 기간(비우면 첫 선별일 ~ 정산일) */
+  auctionFrom?: string;
+  auctionTo?: string;
   priceOverrides?: Record<string, number>;
   chargeFee: boolean;
   includeIncu: boolean;
@@ -94,8 +99,12 @@ export interface Api {
   pending(): Promise<PendingReceipt[]>;
   preview(req: PreviewRequest): Promise<Preview>;
   confirm(req: PreviewRequest): Promise<{ settlementId: number }>;
-  /** 새 입고 여러 건을 자동 계산으로 한꺼번에 확정(건마다 따로 저장, 실패한 건은 이유와 함께 돌려줌) */
-  confirmBatch(req: BatchRequest): Promise<BatchResult[]>;
+  /** 일괄 정산 미리보기: 등급별 평균 시세·선별/판매 수량 대조·전 회원 정산 결과(저장하지 않음) */
+  previewBatch(req: BatchRequest): Promise<BatchPreview>;
+  /** 일괄 확정: 전 회원을 한 번에 저장(하나라도 안 되면 아무것도 저장하지 않음) */
+  confirmBatch(req: BatchRequest): Promise<BatchConfirm>;
+  /** 일괄 정산 한 묶음 취소(입금 처리된 정산이 없을 때만). 사유 필수 */
+  cancelBatch(id: number, reason: string): Promise<void>;
   /** 정산 취소(입고가 미정산으로 돌아감). 사유 필수, 그 회원의 가장 최근 정산만 */
   cancelSettlement(id: number, reason: string): Promise<void>;
   /** 정산일 기간의 정산 내역. includeOld 이면 대체·취소된 판도 */
@@ -270,7 +279,9 @@ export const serverApi: Api = {
   pending: () => http('GET', '/api/settlements/pending'),
   preview: req => http('POST', '/api/settlements/preview', req),
   confirm: req => http('POST', '/api/settlements/confirm', req),
-  confirmBatch: req => http('POST', '/api/settlements/confirm-batch', req),
+  previewBatch: req => http('POST', '/api/settlements/batch/preview', req),
+  confirmBatch: req => http('POST', '/api/settlements/batch/confirm', req),
+  cancelBatch: async (id, reason) => { await http('POST', `/api/settlements/batch/${id}/cancel`, { reason }); },
   cancelSettlement: async (id, reason) => { await http('POST', `/api/settlements/${id}/cancel`, { reason }); },
   settlements: (from, to, o) => http('GET', '/api/settlements' + q({ from, to, includeOld: o?.includeOld ?? false, ...(o?.memberId ? { memberId: o.memberId } : {}) })),
   transfers: d => http('GET', '/api/settlements/transfers' + q({ date: d })),
@@ -365,7 +376,7 @@ const MARKETS: Market[] = ['대구', '서울', '진주', '대전', '부산'].map
 
 const weekStart = weekStartTuesday;   // 주간 시세는 화요일에 시작
 
-function demoApi(): Api {
+export function demoApi(): Api {
   type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED'; memo: string };
   let seqId = 1;
   const receipts: Rec[] = [];
@@ -376,13 +387,22 @@ function demoApi(): Api {
   receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN', memo: '' });   // 선별: 이마트 14 + 쿠팡 2콘티(4) = 18박스
   weekly.set(weekStart('2026-10-30'), { EMART: 19000, CP1: 15000, CP2: 13500 });
 
+  // 입금(이체 완료)까지 끝난 정산에 들어 있는 선별 건은 수정이 잠긴다(서버 ReceiptService 와 같다)
+  const isLocked = (rid: number) => settlements.some(s => s.status === 'CONFIRMED' && s.transferred && s.receiptIds.includes(rid));
+  /** 정산만 되고 입금 전인 선별 건을 고쳤으면 그 정산에 '재정산 필요'를 붙인다 */
+  const flagResettle = (rid: number, who: string | undefined, notices: string[]) => {
+    let n = 0;
+    settlements.filter(s => s.status === 'CONFIRMED' && !s.needsResettle && s.receiptIds.includes(rid)).forEach(s => { s.needsResettle = true; n++; });
+    if (n > 0) notices.push(`${who} 님은 이미 정산된 선별을 고쳤습니다. 정산의 '확정 내역'에서 재정산해 주세요(재정산 전에는 입금 처리할 수 없습니다).`);
+  };
+
   const toRow = (m: Member, date: string, seq: number): GridRow => {
     const r = receipts.find(x => x.memberId === m.id && x.date === date && x.seq === seq);
     // 직전 입고: 이 날짜·회차보다 앞선 것 중 가장 늦은 것, 60일 이내(서버와 같다)
     const prev = receipts
       .filter(x => x.memberId === m.id && x.date >= addDays(date, -60) && (x.date < date || (x.date === date && x.seq < seq)))
       .sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq)[0];
-    return { memberId: m.id, memberNo: m.memberNo, name: m.name, receiptId: r?.id ?? null, status: r?.status ?? null,
+    return { memberId: m.id, memberNo: m.memberNo, name: m.name, receiptId: r?.id ?? null, status: r ? (isLocked(r.id) ? 'SETTLED' : 'OPEN') : null,
       packingBoxes: r?.packing ?? 0, qty: r ? { ...r.qty } : {},
       prevDate: prev?.date ?? null, prevPacking: prev?.packing ?? 0, prevQty: prev ? { ...prev.qty } : {},
       memo: r?.memo ?? '' };
@@ -471,23 +491,24 @@ function demoApi(): Api {
   const ledger = new LedgerStore(
     id => MEMBERS.find(m => m.id === id)?.name ?? null, localToday,
     () => settlements.filter(x => x.status === 'CONFIRMED').flatMap(x => {
-      const m = MEMBERS.find(y => y.id === x.memberId), r = receipts.find(y => y.id === x.receiptId), d = x.doc.deductions.find(y => y.label === '운송비');
-      return m && r && d ? [{ receiptDate: r.date, transporter: m.transporterName ?? null, boxes: d.qty ?? 0, amount: d.amount ?? 0, settlementId: x.id }] : [];
+      const m = MEMBERS.find(y => y.id === x.memberId), d = x.doc.deductions.find(y => y.label === '운송비');
+      return m && d ? [{ receiptDate: x.periodFrom, transporter: m.transporterName ?? null, boxes: d.qty ?? 0, amount: d.amount ?? 0, settlementId: x.id }] : [];
     }),
   );   // 간단 장부(F10) 데모 저장소
   const incu = new IncuStore(() => MEMBERS, localToday);   // 인큐 자재(F8) 데모 저장소
 
   // ───── 정산 데모 상태(서버 SettlementService 와 같은 규칙) ─────
   type DSettle = {
-    id: number; receiptId: number; memberId: number; settleDate: string; revision: number;
+    id: number; receiptIds: number[]; memberId: number; settleDate: string; revision: number;
     status: 'CONFIRMED' | 'SUPERSEDED' | 'CANCELLED'; payout: number; paidBefore: number; reason: string | null;
     sent: boolean; transferred: boolean; prevFeeMonth: string | null; issuerId: number | null; doc: StatementDoc;
+    batchId: number | null; periodFrom: string; periodTo: string; needsResettle: boolean;
   };
   type DCarry = { id: number; memberId: number; amount: number; fromId: number; appliedId: number | null };
   const settlements: DSettle[] = [];
   const carries: DCarry[] = [];
   let settleSeq = 1, carrySeq = 1;
-  const latestOfReceipt = (rid: number) => settlements.filter(s => s.receiptId === rid).sort((a, b) => b.id - a.id)[0];
+  const latestOfReceipts = (ids: number[]) => settlements.filter(s => s.receiptIds.some(id => ids.includes(id))).sort((a, b) => b.id - a.id)[0];
   const laterConfirmed = (s: DSettle) => settlements.find(x => x.memberId === s.memberId && x.status === 'CONFIRMED' && x.id > s.id);
   const blockedText = (laterId: number) =>
     `이 회원의 더 나중 정산(번호 ${laterId})이 있어 바꿀 수 없습니다. 회비 공제 월·이월·인큐 공제가 그 정산으로 이어졌기 때문입니다. 나중 정산부터 '정산 취소'로 풀고 차례로 다시 정산해 주세요.`;
@@ -501,36 +522,59 @@ function demoApi(): Api {
     if (m) m.lastFeeMonth = s.prevFeeMonth;
   };
 
-  /** 서버 SettlementService.build 와 같은 계산. revert 가 있으면 그 정산의 효과를 되돌린 상태로 계산한다(재정산 미리보기). */
+  /** 서버 SettlementService.build 와 같은 계산(한 회원의 여러 선별 건). revert 가 있으면 그 정산의 효과를 되돌린 상태로 계산한다(재정산 미리보기). */
   const computePreview = (req: PreviewRequest, revert?: DSettle): Preview => {
-    const r = receipts.find(x => x.id === req.receiptId);
-    if (!r) throw new Error(`입고를 찾을 수 없습니다: ${req.receiptId}`);
-    const m = MEMBERS.find(x => x.id === r.memberId)!;
-    const settleDate = checkSettleDate(req.settleDate, r.date, localToday());
-    if (!OUTLETS.some(o => r.qty[o.code])) throw new Error('아직 선별 결과가 없는 입고입니다(선별 대기). 입고 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요');
-    const rOutlets = Object.fromEntries(OUTLETS.filter(o => r.qty[o.code]).map(o => [o.code, o]));
+    const ids = [...new Set(req.receiptIds ?? [])].sort((a, b) => a - b);
+    if (!ids.length) throw new Error('정산할 선별 건을 선택해 주세요');
+    const rs = ids.map(id => {
+      const r = receipts.find(x => x.id === id);
+      if (!r) throw new Error('선별 건을 찾을 수 없습니다');
+      return r;
+    }).sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq || a.id - b.id);
+    if (rs.some(r => r.memberId !== rs[0].memberId)) throw new Error('한 회원의 선별 건만 한 번에 정산할 수 있습니다');
+    const m = MEMBERS.find(x => x.id === rs[0].memberId)!;
+    const periodFrom = rs[0].date, periodTo = rs[rs.length - 1].date;
+    const settleDate = checkSettleDate(req.settleDate, periodTo, localToday());
+    const auctionFrom = req.auctionFrom ?? periodFrom, auctionTo = req.auctionTo ?? settleDate;
+    checkAuctionPeriod(auctionFrom, auctionTo);
+    if (!rs.some(r => OUTLETS.some(o => r.qty[o.code]))) throw new Error('아직 선별 결과가 없는 건입니다. 선별 입력 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요');
+    const rOutlets = Object.fromEntries(OUTLETS.filter(o => rs.some(r => r.qty[o.code])).map(o => [o.code, o]));
     checkOverrides(req.priceOverrides, rOutlets);
     checkExclusions(req.commissionExcludedCodes, rOutlets);
     const manual = checkManual(req.manualDeductions);
 
-    const wk = weekly.get(weekStart(r.date)) ?? {};
-    const to = addDays(r.date, 7);   // (v1.5 3단계에서 정산 기간 전체로 바뀐다)
     const warnings: string[] = [];
     const notices: string[] = [];   // 참고용 — 확정을 막지 않는다
     const appliedPrices: Record<string, number> = {};
     const priceSource: Record<string, string> = {};
-    const lines = OUTLETS.filter(o => r.qty[o.code]).map(o => {
-      let price: number | undefined; let src: string;
-      if (req.priceOverrides?.[o.code] != null) { price = req.priceOverrides[o.code]; src = '직접 입력'; }
-      else if (o.group === 'MARKET_GRADE') {
-        const list = auctions.filter(a => a.outletCode === o.code && a.saleDate >= r.date && a.saleDate <= to);
-        price = list.length ? averagePrice(list, roundingRuleOf(settingsState.avgPriceRounding)) : undefined; src = '공판장 평균';
-      } else { price = wk[o.code]; src = '주간 시세'; }
-      if (price == null) { warnings.push(`${o.name} 시세가 없습니다. 시세를 입력하거나 직접 입력해 주세요.`); price = 0; src = '없음'; }
-      appliedPrices[o.code] = price; priceSource[o.code] = src;
-      return { code: o.code, name: o.name, group: o.group, inputQty: r.qty[o.code], boxesPerUnit: o.boxesPerUnit,
-        unitPrice: price, commissionExcluded: req.commissionExcludedCodes?.includes(o.code) ?? false };
-    });
+    const missing = new Set<string>();
+    // (출고처, 시세)가 같은 줄은 합친다. 기간 중 주간 시세가 바뀌면 시세별로 줄이 나뉜다.
+    const agg = new Map<string, { o: Outlet; qty: number; price: number }>();
+    const dayMap = new Map<string, Record<string, number>>();
+    for (const r of rs) {
+      for (const o of OUTLETS.filter(x => r.qty[x.code])) {
+        const day = dayMap.get(r.date) ?? {};
+        day[o.code] = (day[o.code] ?? 0) + r.qty[o.code];
+        dayMap.set(r.date, day);
+        let price: number | undefined; let src: string;
+        if (req.priceOverrides?.[o.code] != null) { price = req.priceOverrides[o.code]; src = '직접 입력'; }
+        else if (o.group === 'MARKET_GRADE') {
+          const list = auctions.filter(a => a.outletCode === o.code && a.saleDate >= auctionFrom && a.saleDate <= auctionTo);
+          price = list.length ? averagePrice(list, roundingRuleOf(settingsState.avgPriceRounding)) : undefined; src = '공판장 평균';
+        } else { price = (weekly.get(weekStart(r.date)) ?? {})[o.code]; src = '주간 시세'; }
+        if (price == null) { missing.add(o.name); price = 0; src = '없음'; }
+        appliedPrices[o.code] = price; priceSource[o.code] = src;
+        const key = `${o.code}|${price}`;
+        const cur = agg.get(key) ?? { o, qty: 0, price };
+        cur.qty += r.qty[o.code];
+        agg.set(key, cur);
+      }
+    }
+    missing.forEach(n => warnings.push(`${n} 시세가 없습니다. 시세를 입력하거나 직접 입력해 주세요.`));
+    const lines = [...agg.values()].sort((a, b) => a.o.sortOrder - b.o.sortOrder || a.price - b.price).map(({ o, qty, price }) => ({
+      code: o.code, name: o.name, group: o.group, inputQty: qty, boxesPerUnit: o.boxesPerUnit, unitPrice: price,
+      commissionExcluded: req.commissionExcludedCodes?.includes(o.code) ?? false,
+    }));
     const extras: ExtraDeduction[] = [];
     if (req.chargeFee) {
       const feeLast = revert ? revert.prevFeeMonth : m.lastFeeMonth;
@@ -553,13 +597,14 @@ function demoApi(): Api {
       }
     }
     extras.push(...manual);
-    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied, extras });
+    const result = calculate({ lines, packingBoxesUsed: rs.reduce((t, r) => t + r.packing, 0), transportApplied: m.transportApplied, extras });
 
-    const prev = latestOfReceipt(r.id);
+    const prev = latestOfReceipts(ids);
     const prevConfirmed = prev?.status === 'CONFIRMED' ? prev : undefined;
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
-    return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
-      settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
+    return { receiptIds: ids, memberId: m.id, memberName: m.name, memberNo: m.memberNo, periodFrom, periodTo,
+      settleDate, auctionFrom, auctionTo, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
+      days: [...dayMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, qty]) => ({ date, qty })),
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
@@ -569,36 +614,40 @@ function demoApi(): Api {
 
   /** 미리보기: 재정산이면 확정할 때와 같은 금액이 보이도록 이전 판의 효과를 되돌린 상태로 계산한다(저장은 하지 않는다) */
   const previewDemo = (req: PreviewRequest): Preview => {
-    const latest = latestOfReceipt(req.receiptId);
+    const latest = latestOfReceipts(req.receiptIds ?? []);
     const confirmed = latest?.status === 'CONFIRMED' ? latest : undefined;
     return computePreview(req, confirmed && !laterConfirmed(confirmed) ? confirmed : undefined);
   };
 
-  const confirmDemo = (req: PreviewRequest): number => {
+  const confirmDemo = (req: PreviewRequest, batchId: number | null = null): number => {
     const first = previewDemo(req);   // 검증과 경고(시세 없음)
     if (first.warnings.length) throw new Error(first.warnings.join(' '));
     const reason = cleanReason(req.reason);
     if ((req.commissionExcludedCodes ?? []).length > 0 && !reason) throw new Error('수수료를 제외하려면 사유를 입력해 주세요');
     if (req.issuerId != null && !issuerRows.some(i => i.id === req.issuerId)) throw new Error(`발행 명의를 찾을 수 없습니다: ${req.issuerId}`);
-    const r = receipts.find(x => x.id === req.receiptId)!;
-    const m = MEMBERS.find(x => x.id === r.memberId)!;
-    const latest = latestOfReceipt(r.id);
+    const ids = first.receiptIds;
+    const rs = ids.map(id => receipts.find(x => x.id === id)!);
+    const m = MEMBERS.find(x => x.id === rs[0].memberId)!;
+    const latest = latestOfReceipts(ids);
     const confirmed = latest?.status === 'CONFIRMED' ? latest : undefined;
+    if (!confirmed && rs.some(r => r.status !== 'OPEN')) throw new Error('이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 사유와 함께 진행해 주세요)');
     let prevFeeMonth = m.lastFeeMonth ?? null;
+    let batch = batchId;
     if (confirmed) {
       if (!reason) throw new Error('재정산은 사유를 입력해야 합니다');
       const later = laterConfirmed(confirmed);
       if (later) throw new Error(blockedText(later.id));
-      confirmed.status = 'SUPERSEDED';
+      confirmed.status = 'SUPERSEDED'; confirmed.needsResettle = false;
       revertDemo(confirmed);
       prevFeeMonth = confirmed.prevFeeMonth;
+      if (batch == null) batch = confirmed.batchId;   // 재정산은 원래 일괄 정산에 그대로 속한다
     }
     const p = computePreview(req);   // 되돌린 상태에서 다시 계산
     const paidBefore = latest ? paidSoFar(latest.transferred, latest.payout, latest.paidBefore) : 0;
     const s: DSettle = {
-      id: settleSeq++, receiptId: r.id, memberId: m.id, settleDate: p.settleDate, revision: (latest?.revision ?? 0) + 1, status: 'CONFIRMED',
+      id: settleSeq++, receiptIds: ids, memberId: m.id, settleDate: p.settleDate, revision: (latest?.revision ?? 0) + 1, status: 'CONFIRMED',
       payout: p.result.payout, paidBefore, reason, sent: false, transferred: false, prevFeeMonth, issuerId: req.issuerId ?? null,
-      doc: docFromPreview(p, OUTLETS, issuerNameOf(req.issuerId ?? null)),
+      doc: docFromPreview(p, OUTLETS, issuerNameOf(req.issuerId ?? null)), batchId: batch, periodFrom: p.periodFrom, periodTo: p.periodTo, needsResettle: false,
     };
     settlements.push(s);
     if (req.includeIncu) incu.link(incu.deductible(m.id).map(i => i.id), s.id);   // 이번 정산이 차감한 인큐 출고
@@ -607,8 +656,108 @@ function demoApi(): Api {
     const overpaid = transferInfo(s.payout, paidBefore).overpaid;   // 과지급은 다음 정산에서 자동 차감
     if (overpaid > 0) carries.push({ id: carrySeq++, memberId: m.id, amount: overpaid, fromId: s.id, appliedId: null });
     if (req.chargeFee && p.result.deductions.some(d => d.type === 'MEMBERSHIP_FEE')) m.lastFeeMonth = p.settleDate.slice(0, 7);
-    r.status = 'SETTLED';
+    rs.forEach(r => { r.status = 'SETTLED'; });
     return s.id;
+  };
+
+  // ───── 일괄 정산(서버 SettlementService.previewBatch / confirmBatch 와 같은 규칙) ─────
+  const batches: { id: number; status: 'CONFIRMED' | 'CANCELLED' }[] = [];
+  let batchSeq = 1;
+
+  const memberGroups = (req: BatchRequest): { memberId: number; req: PreviewRequest }[] => {
+    const ids = [...new Set(req.receiptIds ?? [])];
+    if (!ids.length) throw new Error('정산할 선별 건을 선택해 주세요');
+    if (ids.length > MAX_BATCH_RECEIPTS) throw new Error(`한 번에 ${MAX_BATCH_RECEIPTS}건까지 정산할 수 있습니다`);
+    const rs = ids.map(id => receipts.find(x => x.id === id));
+    if (rs.some(r => !r)) throw new Error('선별 건을 찾을 수 없습니다');
+    for (const r of rs as Rec[]) {
+      if (r.status !== 'OPEN') throw new Error('이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 진행해 주세요)');
+      if (!OUTLETS.some(o => r.qty[o.code])) throw new Error('선별 결과가 없는 건이 들어 있습니다. 선별 결과가 있는 건만 선택해 주세요');
+    }
+    const byMember = new Map<number, number[]>();
+    (rs as Rec[]).sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq || a.id - b.id)
+      .forEach(r => byMember.set(r.memberId, [...(byMember.get(r.memberId) ?? []), r.id]));
+    return [...byMember.entries()]
+      .sort((a, b) => (MEMBERS.find(x => x.id === a[0])?.sortOrder ?? 0) - (MEMBERS.find(x => x.id === b[0])?.sortOrder ?? 0))
+      .map(([memberId, rids]) => {
+        const o = req.memberOptions?.find(x => x.memberId === memberId);
+        return { memberId, req: {
+          receiptIds: rids, settleDate: req.settleDate, auctionFrom: req.auctionFrom, auctionTo: req.auctionTo, priceOverrides: req.priceOverrides,
+          chargeFee: o?.chargeFee ?? req.chargeFee, includeIncu: o?.includeIncu ?? req.includeIncu,
+          commissionExcludedCodes: o?.commissionExcludedCodes ?? [], manualDeductions: o?.manualDeductions ?? [],
+          issuerId: req.issuerId ?? undefined, reason: o?.reason ?? undefined,
+        } };
+      });
+  };
+
+  const previewBatchDemo = (req: BatchRequest): BatchPreview => {
+    const groups = memberGroups(req);
+    const members = groups.map(g => computePreview(g.req));
+    const first = members[0];
+    const gradeOutlets = OUTLETS.filter(o => o.active && o.group === 'MARKET_GRADE');
+    const averagePrices: Record<string, number> = {};
+    for (const o of gradeOutlets) {
+      const list = auctions.filter(a => a.outletCode === o.code && a.saleDate >= first.auctionFrom && a.saleDate <= first.auctionTo);
+      const v = req.priceOverrides?.[o.code] ?? (list.length ? averagePrice(list, roundingRuleOf(settingsState.avgPriceRounding)) : undefined);
+      if (v != null) averagePrices[o.code] = v;
+    }
+    const selected: Record<string, number> = {}, auction: Record<string, number> = {};
+    for (const id of new Set(req.receiptIds)) {
+      const r = receipts.find(x => x.id === id)!;
+      for (const o of gradeOutlets) if (r.qty[o.code]) selected[o.code] = (selected[o.code] ?? 0) + r.qty[o.code] * o.boxesPerUnit;
+    }
+    for (const a of auctions) {
+      if (a.saleDate >= first.auctionFrom && a.saleDate <= first.auctionTo) auction[a.outletCode] = (auction[a.outletCode] ?? 0) + a.boxes;
+    }
+    const rec = reconcile(gradeOutlets.map(o => [o.code, o.name] as [string, string]), selected, auction);
+    return {
+      periodFrom: members.map(p => p.periodFrom).sort()[0], periodTo: members.map(p => p.periodTo).sort().slice(-1)[0],
+      settleDate: first.settleDate, auctionFrom: first.auctionFrom, auctionTo: first.auctionTo, averagePrices,
+      reconcile: rec, reconcileWarnings: rec.map(reconcileWarning).filter((x): x is string => x != null),
+      members, warnings: [...new Set(members.flatMap(p => p.warnings))],
+      totalPayout: members.reduce((t, p) => t + p.result.payout, 0), totalTransfer: members.reduce((t, p) => t + Math.max(0, p.result.payout), 0),
+    };
+  };
+
+  const confirmBatchDemo = (req: BatchRequest): BatchConfirm => {
+    const groups = memberGroups(req);
+    const problems: string[] = [];
+    const previews: Preview[] = [];
+    groups.forEach(g => {
+      const who = MEMBERS.find(x => x.id === g.memberId);
+      try {
+        const p = computePreview(g.req);
+        previews.push(p);
+        if (p.warnings.length) problems.push(`${p.memberNo}번 ${p.memberName}: ${p.warnings.join(' ')}`);
+        if ((g.req.commissionExcludedCodes ?? []).length > 0 && !cleanReason(g.req.reason)) problems.push(`${p.memberNo}번 ${p.memberName}: 수수료를 제외하려면 사유를 입력해 주세요`);
+      } catch (e) { problems.push(`${who?.memberNo}번 ${who?.name}: ${(e as Error).message}`); }
+    });
+    if (problems.length) throw new Error(`정산할 수 없는 항목이 있어 아무것도 저장하지 않았습니다. ${problems.join(' / ')}`);
+    const batchId = batchSeq++;
+    batches.push({ id: batchId, status: 'CONFIRMED' });
+    const members = groups.map((g, i) => {
+      const sid = confirmDemo(g.req, batchId);
+      return { memberId: previews[i].memberId, memberNo: previews[i].memberNo, memberName: previews[i].memberName, settlementId: sid, payout: settlements.find(s => s.id === sid)!.payout };
+    });
+    return { batchId, settleDate: previews[0].settleDate, totalPayout: members.reduce((t, x) => t + x.payout, 0), members };
+  };
+
+  const cancelBatchDemo = (batchId: number, reasonIn: string) => {
+    const reason = cleanReason(reasonIn);
+    if (!reason) throw new Error('정산을 취소하려면 사유를 입력해 주세요');
+    const b = batches.find(x => x.id === batchId);
+    if (!b) throw new Error(`일괄 정산을 찾을 수 없습니다: ${batchId}`);
+    if (b.status !== 'CONFIRMED') throw new Error('이미 취소된 일괄 정산입니다');
+    const rows = settlements.filter(s => s.batchId === batchId && s.status === 'CONFIRMED').sort((a, b2) => b2.id - a.id);
+    const paid = rows.filter(s => s.transferred).map(s => { const m = MEMBERS.find(x => x.id === s.memberId)!; return `${m.memberNo}번 ${m.name}`; });
+    if (paid.length) throw new Error(`입금 처리가 끝난 정산이 있어 묶음 전체를 취소할 수 없습니다(${paid.join(', ')}). 이체 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.`);
+    for (const s of rows) { const later = laterConfirmed(s); if (later) throw new Error(blockedText(later.id)); }
+    for (const s of rows) {
+      revertDemo(s);
+      s.status = 'CANCELLED'; s.needsResettle = false; s.reason = `취소: ${reason}`.slice(0, 200);
+      s.receiptIds.forEach(id => { const r = receipts.find(x => x.id === id); if (r) r.status = 'OPEN'; });
+    }
+    b.status = 'CANCELLED';
   };
 
   const issuerNameOf = (id: number | null) =>
@@ -616,9 +765,9 @@ function demoApi(): Api {
 
   /** 조회용: 확정된 정산을 집계의 재료로(서버가 DB 의 정산 스냅샷을 합치는 것과 같다) */
   const demoFacts = (): SettleFact[] => settlements.filter(s => s.status === 'CONFIRMED').map(s => {
-    const m = MEMBERS.find(x => x.id === s.memberId)!, r = receipts.find(x => x.id === s.receiptId)!;
+    const m = MEMBERS.find(x => x.id === s.memberId)!;
     return {
-      id: s.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, memberSort: m.sortOrder, receiptDate: r.date, seq: r.seq,
+      id: s.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, memberSort: m.sortOrder, receiptDate: s.periodFrom, seq: 1,
       settleDate: s.settleDate, revision: s.revision, totalBoxes: s.doc.totalBoxes, salesAmount: s.doc.salesAmount,
       deductionTotal: s.doc.deductionTotal, payout: s.payout, sortingFee: s.doc.deductions.find(d => d.label === '선별비')?.amount ?? 0,
       lines: s.doc.outlets.filter(o => o.boxes != null).map((o, i) => ({
@@ -805,22 +954,29 @@ function demoApi(): Api {
       const info = Object.fromEntries(OUTLETS.map(o => [o.code, { name: o.name, active: o.active }]));
       const names = new Map(activeMembers().map(m => [m.id, `${m.memberNo}번 ${m.name}`]));
       validateSave({ date, seq, rows }, info, names, checkState.maxQty);
+      const notices: string[] = [];
       for (const row of rows) {
         const idx = receipts.findIndex(x => x.memberId === row.memberId && x.date === date && x.seq === seq);
         const cur = idx >= 0 ? receipts[idx] : undefined;
-        if (cur?.status === 'SETTLED') {
-          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameMemo(cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 선별은 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
+        if (cur && isLocked(cur.id)) {
+          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameMemo(cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 이체 목록에서 '이체 완료' 표시를 풀거나, 재정산으로 고쳐 주세요`);
           continue;
         }
         if (!cur && isEmptyRow(row)) continue;
         const after: Record<string, number> = { ...(cur?.qty ?? {}) };
         for (const [code, n] of Object.entries(row.qty ?? {})) { if (n && n > 0) after[code] = n; else delete after[code]; }
         const memo = row.memo == null ? (cur?.memo ?? '') : cleanMemo(row.memo);
-        if (row.packingBoxes === 0 && Object.keys(after).length === 0 && !memo) { if (cur) receipts.splice(idx, 1); continue; }
-        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; cur.memo = memo; }
+        if (row.packingBoxes === 0 && Object.keys(after).length === 0 && !memo) {
+          if (cur) {
+            if (settlements.some(s => s.receiptIds.includes(cur.id))) { cur.packing = 0; cur.qty = {}; cur.memo = ''; flagResettle(cur.id, names.get(row.memberId), notices); }
+            else receipts.splice(idx, 1);
+          }
+          continue;
+        }
+        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; cur.memo = memo; flagResettle(cur.id, names.get(row.memberId), notices); }
         else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN', memo });
       }
-      return api.grid(date, seq);
+      return { ...(await api.grid(date, seq)), notices };
     },
     receiptSummary: async (from, to) => {
       const groups = new Map<string, Rec[]>();
@@ -889,28 +1045,9 @@ function demoApi(): Api {
     }),
     preview: async req => previewDemo(req),
     confirm: async req => ({ settlementId: confirmDemo(req) }),
-    confirmBatch: async req => {
-      if (!req.receiptIds.length) throw new Error('정산할 입고를 선택해 주세요');
-      if (req.receiptIds.length > 300) throw new Error('한 번에 300건까지 정산할 수 있습니다');
-      const heads = receipts.filter(r => req.receiptIds.includes(r.id))
-        .sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq || a.id - b.id);
-      const out: BatchResult[] = [];
-      for (const h of heads) {
-        const name = MEMBERS.find(m => m.id === h.memberId)?.name ?? null;
-        try {
-          if (h.status !== 'OPEN') throw new Error('이미 정산된 입고입니다(재정산은 건별로 사유와 함께 진행해 주세요)');
-          const sid = confirmDemo({ receiptId: h.id, settleDate: req.settleDate, chargeFee: req.chargeFee, includeIncu: req.includeIncu,
-            priceOverrides: {}, commissionExcludedCodes: [], manualDeductions: [], issuerId: req.issuerId ?? undefined });
-          out.push({ receiptId: h.id, memberName: name, receiptDate: h.date, ok: true, settlementId: sid, payout: settlements.find(s => s.id === sid)!.payout, error: null });
-        } catch (e) {
-          out.push({ receiptId: h.id, memberName: name, receiptDate: h.date, ok: false, settlementId: null, payout: null, error: (e as Error).message });
-        }
-      }
-      for (const id of req.receiptIds) {
-        if (!heads.some(h => h.id === id)) out.push({ receiptId: id, memberName: null, receiptDate: null, ok: false, settlementId: null, payout: null, error: `입고를 찾을 수 없습니다: ${id}` });
-      }
-      return out;
-    },
+    previewBatch: async req => previewBatchDemo(req),
+    confirmBatch: async req => confirmBatchDemo(req),
+    cancelBatch: async (id, reason) => cancelBatchDemo(id, reason),
     cancelSettlement: async (id, reasonIn) => {
       const s = confirmedOrThrow(id);
       const reason = cleanReason(reasonIn);
@@ -918,9 +1055,8 @@ function demoApi(): Api {
       const later = laterConfirmed(s);
       if (later) throw new Error(blockedText(later.id));
       revertDemo(s);
-      s.status = 'CANCELLED'; s.reason = `취소: ${reason}`.slice(0, 200);
-      const r = receipts.find(x => x.id === s.receiptId);
-      if (r) r.status = 'OPEN';
+      s.status = 'CANCELLED'; s.needsResettle = false; s.reason = `취소: ${reason}`.slice(0, 200);
+      s.receiptIds.forEach(rid => { const r = receipts.find(x => x.id === rid); if (r) r.status = 'OPEN'; });
     },
     settlements: async (from, to, o) => {
       if (!from || !to || to < from) throw new Error('기간을 확인해 주세요');
@@ -928,9 +1064,10 @@ function demoApi(): Api {
       return settlements
         .filter(s => s.settleDate >= from && s.settleDate <= to && (o?.includeOld || s.status === 'CONFIRMED') && (!o?.memberId || s.memberId === o.memberId))
         .map(s => {
-          const m = MEMBERS.find(x => x.id === s.memberId)!, r = receipts.find(x => x.id === s.receiptId)!;
+          const m = MEMBERS.find(x => x.id === s.memberId)!;
           const t = transferInfo(s.payout, s.paidBefore);
-          return { id: s.id, receiptId: s.receiptId, receiptDate: r.date, seq: r.seq, memberId: m.id, memberNo: m.memberNo, memberName: m.name,
+          return { id: s.id, receiptId: s.receiptIds[0], receiptDate: s.periodFrom, seq: 1, periodFrom: s.periodFrom, periodTo: s.periodTo,
+            batchId: s.batchId, needsResettle: s.needsResettle, receiptIds: [...s.receiptIds], memberId: m.id, memberNo: m.memberNo, memberName: m.name,
             settleDate: s.settleDate, revision: s.revision, status: s.status, payout: s.payout, paidBefore: s.paidBefore,
             transferAmount: t.amount, overpaid: t.overpaid, kind: t.kind, sent: s.sent, transferred: s.transferred, reason: s.reason,
             issuerName: issuerRows.find(i => i.id === s.issuerId)?.name ?? null,
@@ -943,12 +1080,12 @@ function demoApi(): Api {
       const t = transferInfo(s.payout, s.paidBefore);
       return { settlementId: s.id, memberNo: m.memberNo, memberName: m.name, bankName: m.bankName ?? null, bankAccount: m.bankAccount ?? null,
         amount: t.amount, sent: s.sent, transferred: s.transferred, payout: s.payout, paidBefore: s.paidBefore, overpaid: t.overpaid, kind: t.kind,
-        missingAccount: t.amount > 0 && !m.bankAccount };
+        missingAccount: t.amount > 0 && !m.bankAccount, needsResettle: s.needsResettle };
     }).sort((a, b) => a.memberNo - b.memberNo),
     markAllTransferred: async d => {
       let marked = 0;
       for (const s of settlements.filter(x => x.settleDate === d && x.status === 'CONFIRMED')) {
-        if (transferInfo(s.payout, s.paidBefore).amount > 0 && !s.transferred) { s.transferred = true; marked++; }
+        if (transferInfo(s.payout, s.paidBefore).amount > 0 && !s.transferred && !s.needsResettle) { s.transferred = true; marked++; }
       }
       return { marked };
     },
@@ -1032,6 +1169,7 @@ function demoApi(): Api {
     setSent: async (id, on) => { confirmedOrThrow(id).sent = on; },
     setTransferred: async (id, on) => {
       const s = confirmedOrThrow(id);
+      if (on && s.needsResettle) throw new Error('선별 수량을 고쳐서 정산 금액이 맞지 않습니다. 재정산한 뒤 입금 처리해 주세요');
       if (on && transferInfo(s.payout, s.paidBefore).amount === 0) throw new Error('이체할 금액이 없는 정산입니다');
       s.transferred = on;
     },

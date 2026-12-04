@@ -36,7 +36,7 @@ class SettlementRulesTest {
     // ───── 정산일 ─────
 
     @Test
-    @DisplayName("정산일이 없으면 오늘, 입고일과 같거나 뒤면 통과")
+    @DisplayName("정산일이 없으면 오늘, 선별일과 같거나 뒤면 통과")
     void settleDateOk() {
         assertEquals(TODAY, SettlementRules.checkSettleDate(null, RECEIPT, TODAY));
         assertEquals(RECEIPT, SettlementRules.checkSettleDate(RECEIPT, RECEIPT, TODAY));
@@ -44,13 +44,13 @@ class SettlementRulesTest {
     }
 
     @Test
-    @DisplayName("정산일이 입고일보다 앞이거나 30일보다 먼 미래면 거부")
+    @DisplayName("정산일이 선별일보다 앞이거나 30일보다 먼 미래면 거부")
     void settleDateBad() {
-        assertTrue(msg(() -> SettlementRules.checkSettleDate(RECEIPT.minusDays(1), RECEIPT, TODAY)).contains("입고일"));
+        assertTrue(msg(() -> SettlementRules.checkSettleDate(RECEIPT.minusDays(1), RECEIPT, TODAY)).contains("선별일"));
         assertTrue(msg(() -> SettlementRules.checkSettleDate(TODAY.plusDays(31), RECEIPT, TODAY)).contains("30일"));
         assertTrue(msg(() -> SettlementRules.checkSettleDate(LocalDate.of(2099, 1, 1), RECEIPT, TODAY)).contains("30일"));
-        // 정산일을 안 줬는데 입고일이 미래라서 오늘이 입고일보다 앞인 경우도 거부
-        assertTrue(msg(() -> SettlementRules.checkSettleDate(null, TODAY.plusDays(2), TODAY)).contains("입고일"));
+        // 정산일을 안 줬는데 선별일이 미래라서 오늘이 선별일보다 앞인 경우도 거부
+        assertTrue(msg(() -> SettlementRules.checkSettleDate(null, TODAY.plusDays(2), TODAY)).contains("선별일"));
     }
 
     // ───── 시세·제외 ─────

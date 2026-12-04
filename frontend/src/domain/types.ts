@@ -152,6 +152,8 @@ export interface ReceiptGrid {
   seq: number;
   outlets: Outlet[];
   rows: GridRow[];
+  /** 저장 결과 안내(예: 이미 정산된 선별을 고쳐 재정산이 필요한 회원) */
+  notices?: string[];
 }
 
 export type DeductionType =
@@ -228,14 +230,22 @@ export interface PreviousSettlement {
   blockedReason: string | null;
 }
 
+/** 선별일별 출고처 수량(정산서의 선별일별 박스 내역) */
+export interface SortDay { date: string; qty: Record<string, number> }
+
+/** 한 회원의 정산 미리보기(여러 선별일을 합친 정산 1건) */
 export interface Preview {
-  receiptId: number; memberId: number; memberName: string; memberNo: number;
-  receiptDate: string; settleDate: string;
+  receiptIds: number[]; memberId: number; memberName: string; memberNo: number;
+  /** 선별 기간(첫 선별일 ~ 마지막 선별일) */
+  periodFrom: string; periodTo: string; settleDate: string;
+  /** 평균 시세에 쓴 공판 결과 기간 */
+  auctionFrom: string; auctionTo: string;
   appliedPrices: Record<string, number>; priceSource: Record<string, string>;
   result: SettlementResult; rates: RateSnapshot; warnings: string[];
   /** 참고용 안내. warnings 와 달리 정산 확정을 막지 않는다 */
   notices?: string[];
   previous?: PreviousSettlement | null;
+  days?: SortDay[];
 }
 
 /** NORMAL 처음 이체 / EXTRA 재정산 차액 이체 / CARRY 입금액 0 이하(이월) / OVERPAID 과지급(다음 정산에서 차감) / SAME 이미 보낸 금액과 같음 */
@@ -248,20 +258,41 @@ export interface SettlementListed {
   settleDate: string; revision: number; status: 'CONFIRMED' | 'SUPERSEDED' | 'CANCELLED';
   payout: number; paidBefore: number; transferAmount: number; overpaid: number; kind: TransferKind;
   sent: boolean; transferred: boolean; reason: string | null; issuerName: string | null; canResettle: boolean;
+  /** 정산 기간(선별일) · 속한 일괄 정산 · 선별 수량을 고쳐 재정산이 필요한지 · 합산된 선별 건 */
+  periodFrom: string; periodTo: string; batchId: number | null; needsResettle: boolean; receiptIds: number[];
 }
 
 /** 이체 목록 한 줄. amount 는 이번에 실제로 보낼 금액(재정산이면 이미 보낸 금액을 뺀 차액) */
 export interface TransferRow {
   settlementId: number; memberNo: number; memberName: string; bankName: string | null; bankAccount: string | null;
   amount: number; sent: boolean; transferred: boolean; payout: number; paidBefore: number; overpaid: number;
-  kind: TransferKind; missingAccount: boolean;
+  kind: TransferKind; missingAccount: boolean; needsResettle: boolean;
 }
 
+/** 회원별 정산 옵션(회비·인큐 공제 여부, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값 */
+export interface MemberOption {
+  memberId: number; chargeFee?: boolean | null; includeIncu?: boolean | null;
+  manualDeductions?: ExtraDeduction[]; commissionExcludedCodes?: string[]; reason?: string | null;
+}
+
+/** 일괄 정산 요청: 이번에 정산할 선별 건 전체. 공판 결과 기간을 비우면 첫 선별일 ~ 정산일 */
 export interface BatchRequest {
-  receiptIds: number[]; settleDate?: string; chargeFee: boolean; includeIncu: boolean; issuerId?: number | null;
+  receiptIds: number[]; settleDate?: string; auctionFrom?: string; auctionTo?: string;
+  priceOverrides?: Record<string, number>; chargeFee: boolean; includeIncu: boolean; issuerId?: number | null;
+  memberOptions?: MemberOption[];
 }
 
-export interface BatchResult {
-  receiptId: number; memberName: string | null; receiptDate: string | null; ok: boolean;
-  settlementId: number | null; payout: number | null; error: string | null;
+export interface ReconcileRow { code: string; name: string; selectedBoxes: number; auctionBoxes: number; diff: number }
+
+export interface BatchPreview {
+  periodFrom: string; periodTo: string; settleDate: string; auctionFrom: string; auctionTo: string;
+  /** 모든 회원에게 같게 적용하는 공판장 등급 평균 시세 */
+  averagePrices: Record<string, number>;
+  reconcile: ReconcileRow[]; reconcileWarnings: string[];
+  members: Preview[]; warnings: string[]; totalPayout: number; totalTransfer: number;
+}
+
+export interface BatchConfirm {
+  batchId: number; settleDate: string; totalPayout: number;
+  members: { memberId: number; memberNo: number; memberName: string; settlementId: number; payout: number }[];
 }

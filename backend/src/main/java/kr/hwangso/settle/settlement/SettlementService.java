@@ -19,11 +19,15 @@ import java.time.YearMonth;
 import java.util.*;
 
 /**
- * 입고 1건 → 정산 1건. 계산은 {@link SettlementCalculator}(순수 도메인)가 하고,
+ * v1.5 일괄 정산. 정산 1건 = 회원 × 정산 기간(여러 선별일을 합산). 계산은 {@link SettlementCalculator}(순수 도메인)가 하고,
  * 이 서비스는 시세·단가·기타 공제를 모아 넘기고 확정 결과를 스냅샷으로 저장한다.
  *
- * 재정산·취소는 그 회원의 가장 최근 정산만 할 수 있다(회비 월·이월·인큐 공제가 뒤 정산으로 이어지기 때문).
- * 이미 이체한 금액은 정산판마다 이어 받아(paid_before) 이중 지급을 막는다.
+ * - 공판장 등급 시세 = 정산 기간 공판 결과(전 공판장·전 일자)의 총금액 ÷ 총수량. 모든 회원에게 같게 적용한다.
+ * - 이마트·쿠팡 시세 = 선별일이 속한 주의 주간 시세(기간 중 시세가 바뀌면 시세별로 줄을 나눈다).
+ * - 일괄 확정은 한 번에 전부 저장한다(하나라도 안 되면 아무것도 저장하지 않는다).
+ * - 재정산·취소는 그 회원의 가장 최근 정산만 할 수 있다(회비 월·이월·인큐 공제가 뒤 정산으로 이어지기 때문).
+ *   이미 이체한 금액은 정산판마다 이어 받아(paid_before) 이중 지급을 막는다.
+ * - 입금(이체 완료) 처리가 된 정산의 선별 수량은 고칠 수 없다. 입금 처리 전에 고치면 정산에 '재정산 필요'가 붙는다.
  */
 @Service
 public class SettlementService {
@@ -49,25 +53,35 @@ public class SettlementService {
     // ───── 요청·응답 ─────
 
     /**
+     * 한 회원의 선별 건들을 정산(미리보기·확정·재정산).
+     *
+     * @param receiptIds       이 회원의 선별 건(여러 선별일)
+     * @param auctionFrom      평균 시세에 쓸 공판 결과 기간(비우면 첫 선별일 ~ 정산일)
      * @param priceOverrides   반장님이 직접 고친 시세(출고처 코드 → 시세). 없으면 자동(주간 시세 / 공판장 평균)
      * @param chargeFee        이번 정산에서 밀린 회비를 공제할지
      * @param includeIncu      미수 인큐 대금을 공제할지
      * @param commissionExcludedCodes 수수료 제외 등급(예외, 사유 필수)
-     * @param manualDeductions 수기 공제(사유 필수)
+     * @param manualDeductions 수기 공제(여러 건, 사유 필수)
      * @param reason           재정산·예외 사유
      */
-    public record PreviewRequest(long receiptId, LocalDate settleDate, Map<String, Long> priceOverrides,
-                                 boolean chargeFee, boolean includeIncu, Set<String> commissionExcludedCodes,
-                                 List<ExtraDeduction> manualDeductions, Long issuerId, String reason) {}
+    public record PreviewRequest(List<Long> receiptIds, LocalDate settleDate, LocalDate auctionFrom, LocalDate auctionTo,
+                                 Map<String, Long> priceOverrides, boolean chargeFee, boolean includeIncu,
+                                 Set<String> commissionExcludedCodes, List<ExtraDeduction> manualDeductions,
+                                 Long issuerId, String reason) {}
 
-    /** 이 입고의 앞선 정산(확정된 것). 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
+    /** 이 선별 건들의 앞선 정산(확정된 것). 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
     public record Previous(long settlementId, int revision, long payout, long paidBefore, boolean transferred,
                            long paidSoFar, boolean canResettle, String blockedReason) {}
 
-    public record Preview(long receiptId, long memberId, String memberName, int memberNo, LocalDate receiptDate,
-                          LocalDate settleDate, Map<String, Long> appliedPrices, Map<String, String> priceSource,
+    /** 선별일별 출고처 수량(정산서의 선별일별 박스 내역) */
+    public record SortDay(LocalDate date, Map<String, Integer> qty) {}
+
+    public record Preview(List<Long> receiptIds, long memberId, String memberName, int memberNo,
+                          LocalDate periodFrom, LocalDate periodTo, LocalDate settleDate,
+                          LocalDate auctionFrom, LocalDate auctionTo,
+                          Map<String, Long> appliedPrices, Map<String, String> priceSource,
                           SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous,
-                          List<String> notices) {}
+                          List<String> notices, List<SortDay> days) {}
     // warnings = 확정을 막는 문제(시세 없음 등), notices = 참고용 안내(확정은 막지 않는다)
 
     /** 정산 대기 선별 건. lines = 출고처 줄 수, sortedBoxes = 환산 박스 합. */
@@ -94,21 +108,24 @@ public class SettlementService {
     // ───── 정산 행 조회 도우미 ─────
 
     private record Row(long id, long receiptId, long memberId, int revision, String status, String prevFeeMonth,
-                       long payout, long paidBefore, boolean transferred) {}
+                       long payout, long paidBefore, boolean transferred, boolean needsResettle, Long batchId) {}
 
     private static final String ROW_SQL = """
-            SELECT id, receipt_id, member_id, revision, status, prev_fee_month, payout, paid_before, transferred_at IS NOT NULL
+            SELECT id, receipt_id, member_id, revision, status, prev_fee_month, payout, paid_before,
+                   transferred_at IS NOT NULL, needs_resettle, batch_id
               FROM settlement
             """;
 
     private Row rowOf(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new Row(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
-                rs.getLong(7), rs.getLong(8), rs.getBoolean(9));
+                rs.getLong(7), rs.getLong(8), rs.getBoolean(9), rs.getBoolean(10), (Long) rs.getObject(11));
     }
 
-    private Optional<Row> latestOfReceipt(long receiptId) {
-        return jdbc.sql(ROW_SQL + " WHERE receipt_id = :r ORDER BY id DESC LIMIT 1").param("r", receiptId)
-                .query((rs, i) -> rowOf(rs)).optional();
+    /** 이 선별 건들을 포함한 가장 최근 정산(상태 무관) */
+    private Optional<Row> latestOfReceipts(List<Long> receiptIds) {
+        return jdbc.sql(ROW_SQL + """
+                 WHERE id = (SELECT MAX(sr.settlement_id) FROM settlement_receipt sr WHERE sr.receipt_id IN (:ids))
+                """).param("ids", receiptIds).query((rs, i) -> rowOf(rs)).optional();
     }
 
     private Row rowOrThrow(long id) {
@@ -138,19 +155,21 @@ public class SettlementService {
         if (later != null) throw new IllegalStateException(blockedMessage(later));
     }
 
-    // ───── 미리보기 ─────
+    // ───── 미리보기(한 회원) ─────
 
-    private record Ctx(Member member, LocalDate receiptDate, LocalDate settleDate, SettlementInput input, Map<String, Long> prices,
+    private record Ctx(Member member, LocalDate periodFrom, LocalDate periodTo, LocalDate settleDate,
+                       LocalDate auctionFrom, LocalDate auctionTo, SettlementInput input, Map<String, Long> prices,
                        Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices,
-                       List<Long> incuIssueIds, List<Long> carryIds, String feeMonthAfter, Set<String> excluded) {}
+                       List<Long> incuIssueIds, List<Long> carryIds, String feeMonthAfter, Set<String> excluded,
+                       List<SortDay> days, long anchorReceiptId) {}
 
     /**
-     * 미리보기. 이미 확정된 입고(재정산)는 확정할 때와 똑같은 금액이 보이도록, 이전 판의 효과(이월·회비 월·인큐 연결)를
+     * 미리보기. 이미 확정된 정산(재정산)은 확정할 때와 똑같은 금액이 보이도록, 이전 판의 효과(이월·회비 월·인큐 연결)를
      * 되돌린 상태에서 계산하고 저장은 취소(롤백)한다. 그렇지 않으면 이미 '사용됨'으로 처리된 이월·회비가 빠진 금액이 보인다.
      * 그 회원의 가장 최근 정산이 아니면 되돌릴 수 없어(재정산 불가) 현재 상태로 계산해 보여 주고 불가 사유를 함께 알려 준다.
      */
     public Preview preview(PreviewRequest req) {
-        Optional<Row> confirmed = latestOfReceipt(req.receiptId()).filter(p -> "CONFIRMED".equals(p.status()));
+        Optional<Row> confirmed = latestOfReceipts(ids(req)).filter(p -> "CONFIRMED".equals(p.status()));
         if (confirmed.isPresent() && laterConfirmed(confirmed.get()) == null) {
             return tx.execute(status -> {
                 revertEffects(confirmed.get());
@@ -162,79 +181,115 @@ public class SettlementService {
         return previewNow(req);
     }
 
+    private static List<Long> ids(PreviewRequest req) {
+        if (req == null || req.receiptIds() == null || req.receiptIds().isEmpty()) throw new IllegalArgumentException("정산할 선별 건을 선택해 주세요");
+        return req.receiptIds().stream().distinct().sorted().toList();
+    }
+
     private Preview previewNow(PreviewRequest req) {
         Ctx c = build(req);
         SettlementResult r = calculator.calculate(c.input(), c.rates());
-        Previous previous = latestOfReceipt(req.receiptId()).filter(p -> "CONFIRMED".equals(p.status())).map(p -> {
+        Previous previous = latestOfReceipts(ids(req)).filter(p -> "CONFIRMED".equals(p.status())).map(p -> {
             Long later = laterConfirmed(p);
             return new Previous(p.id(), p.revision(), p.payout(), p.paidBefore(), p.transferred(),
                     SettlementRules.paidSoFar(p.transferred(), p.payout(), p.paidBefore()),
                     later == null, later == null ? null : blockedMessage(later));
         }).orElse(null);
-        return new Preview(req.receiptId(), c.member().id(), c.member().name(), c.member().memberNo(),
-                c.receiptDate(), c.settleDate(), c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices());
+        return new Preview(ids(req), c.member().id(), c.member().name(), c.member().memberNo(),
+                c.periodFrom(), c.periodTo(), c.settleDate(), c.auctionFrom(), c.auctionTo(),
+                c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices(), c.days());
     }
 
     private Ctx build(PreviewRequest req) {
-        record Head(long memberId, LocalDate date, int packing) {}
-        Head head = jdbc.sql("SELECT member_id, receipt_date, packing_boxes FROM receipt WHERE id = :id")
-                .param("id", req.receiptId())
-                .query((rs, i) -> new Head(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getInt(3)))
-                .optional().orElseThrow(() -> new IllegalArgumentException("입고를 찾을 수 없습니다: " + req.receiptId()));
-        Member member = members.findById(head.memberId()).orElseThrow();
-        LocalDate settleDate = SettlementRules.checkSettleDate(req.settleDate(), head.date(), LocalDate.now());
+        List<Long> ids = ids(req);
+        record Head(long id, long memberId, LocalDate date, int seq, int packing) {}
+        List<Head> heads = jdbc.sql("SELECT id, member_id, receipt_date, seq, packing_boxes FROM receipt WHERE id IN (:ids) ORDER BY receipt_date, seq, id")
+                .param("ids", ids)
+                .query((rs, i) -> new Head(rs.getLong(1), rs.getLong(2), rs.getDate(3).toLocalDate(), rs.getInt(4), rs.getInt(5)))
+                .list();
+        if (heads.size() != ids.size()) throw new IllegalArgumentException("선별 건을 찾을 수 없습니다");
+        long memberId = heads.get(0).memberId();
+        if (heads.stream().anyMatch(h -> h.memberId() != memberId)) throw new IllegalArgumentException("한 회원의 선별 건만 한 번에 정산할 수 있습니다");
+        Member member = members.findById(memberId).orElseThrow();
+        LocalDate periodFrom = heads.get(0).date(), periodTo = heads.get(heads.size() - 1).date();
+        LocalDate settleDate = SettlementRules.checkSettleDate(req.settleDate(), periodTo, LocalDate.now());
+        LocalDate auctionFrom = req.auctionFrom() != null ? req.auctionFrom() : periodFrom;
+        LocalDate auctionTo = req.auctionTo() != null ? req.auctionTo() : settleDate;
+        BatchRules.checkAuctionPeriod(auctionFrom, auctionTo);
 
         Map<Long, Outlet> outletById = new HashMap<>();
         master.outlets(false).forEach(o -> outletById.put(o.id(), o));
 
-        record Qty(Outlet outlet, int qty) {}
-        List<Qty> qtys = jdbc.sql("SELECT outlet_grade_id, input_qty FROM receipt_line WHERE receipt_id = :id")
-                .param("id", req.receiptId())
-                .query((rs, i) -> new Qty(outletById.get(rs.getLong(1)), rs.getInt(2)))
-                .list().stream()
-                .sorted(Comparator.comparingInt(q -> q.outlet().sortOrder()))
-                .toList();
-
+        record Qty(long receiptId, Outlet outlet, int qty) {}
+        List<Qty> qtys = jdbc.sql("SELECT receipt_id, outlet_grade_id, input_qty FROM receipt_line WHERE receipt_id IN (:ids)")
+                .param("ids", ids)
+                .query((rs, i) -> new Qty(rs.getLong(1), outletById.get(rs.getLong(2)), rs.getInt(3))).list();
         if (qtys.isEmpty()) {
-            throw new IllegalArgumentException("아직 선별 결과가 없는 입고입니다(선별 대기). 입고 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요");
+            throw new IllegalArgumentException("아직 선별 결과가 없는 건입니다. 선별 입력 화면에서 출고처별 선별 결과를 입력한 뒤 정산해 주세요");
         }
 
-        // 요청 검증: 이 입고에 있는 출고처만, 범위 안의 값만
+        // 요청 검증: 이 정산에 있는 출고처만, 범위 안의 값만
         Map<String, Outlet> receiptOutlets = new LinkedHashMap<>();
-        qtys.forEach(q -> receiptOutlets.put(q.outlet().code(), q.outlet()));
+        qtys.stream().sorted(Comparator.comparingInt(q -> q.outlet().sortOrder()))
+                .forEach(q -> receiptOutlets.putIfAbsent(q.outlet().code(), q.outlet()));
         SettlementRules.checkOverrides(req.priceOverrides(), receiptOutlets);
         SettlementRules.checkExclusions(req.commissionExcludedCodes(), receiptOutlets);
         List<ExtraDeduction> manual = SettlementRules.checkManual(req.manualDeductions());
 
-        // 시세: 직접 입력 > 주간 시세(유통업체) / 공판장 평균(입고일 ~ 입고일+N일)
-        Map<String, Long> weekly = prices.weeklyPrices(head.date());
-        int window = Integer.parseInt(master.setting("avgprice.window.days", "7"));
-        Map<String, Long> market = prices.averageMarketPrices(head.date(), head.date().plusDays(window));
+        // 시세: 직접 입력 > 주간 시세(선별일이 속한 주, 유통업체) / 정산 기간 공판 결과 평균(공판장 등급)
+        Map<String, Long> market = prices.averageMarketPrices(auctionFrom, auctionTo);
         Map<String, Long> override = req.priceOverrides() == null ? Map.of() : req.priceOverrides();
         Set<String> excluded = req.commissionExcludedCodes() == null ? Set.of() : req.commissionExcludedCodes();
+        Map<LocalDate, Map<String, Long>> weeklyByWeek = new HashMap<>();
+        Map<Long, LocalDate> dateOf = new HashMap<>();
+        heads.forEach(h -> dateOf.put(h.id(), h.date()));
 
         List<String> warnings = new ArrayList<>();
         List<String> notices = new ArrayList<>();
         Map<String, Long> applied = new LinkedHashMap<>();
         Map<String, String> source = new LinkedHashMap<>();
-        List<OutletLine> lines = new ArrayList<>();
-        for (Qty q : qtys) {
+        // (출고처, 시세)가 같은 줄은 합친다. 기간 중 주간 시세가 바뀌면 시세별로 줄이 나뉜다.
+        record Key(String code, long price) {}
+        Map<Key, int[]> agg = new LinkedHashMap<>();
+        Map<Key, Outlet> aggOutlet = new HashMap<>();
+        Set<String> missing = new LinkedHashSet<>();
+        Map<LocalDate, Map<String, Integer>> daysQty = new TreeMap<>();
+        List<Qty> ordered = qtys.stream()
+                .sorted(Comparator.comparing((Qty q) -> dateOf.get(q.receiptId())).thenComparingInt(q -> q.outlet().sortOrder()))
+                .toList();
+        for (Qty q : ordered) {
             Outlet o = q.outlet();
+            LocalDate d = dateOf.get(q.receiptId());
+            daysQty.computeIfAbsent(d, k -> new LinkedHashMap<>()).merge(o.code(), q.qty(), Integer::sum);
             Long price;
             String src;
             if (override.containsKey(o.code())) { price = override.get(o.code()); src = "직접 입력"; }
             else if (o.group() == OutletGroup.MARKET_GRADE) { price = market.get(o.code()); src = "공판장 평균"; }
-            else { price = weekly.get(o.code()); src = "주간 시세"; }
+            else {
+                LocalDate ws = PriceService.weekStartOf(d);
+                price = weeklyByWeek.computeIfAbsent(ws, w -> prices.weeklyPrices(d)).get(o.code());
+                src = "주간 시세";
+            }
             if (price == null) {
-                warnings.add(o.name() + " 시세가 없습니다. 시세를 입력하거나 직접 입력해 주세요.");
+                missing.add(o.name());
                 price = 0L;
                 src = "없음";
             }
             applied.put(o.code(), price);
             source.put(o.code(), src);
-            lines.add(new OutletLine(o.code(), o.name(), o.group(), q.qty(), o.boxesPerUnit(), price,
-                    excluded.contains(o.code())));
+            Key k = new Key(o.code(), price);
+            agg.computeIfAbsent(k, x -> new int[1])[0] += q.qty();
+            aggOutlet.put(k, o);
         }
+        missing.forEach(n -> warnings.add(n + " 시세가 없습니다. 시세를 입력하거나 직접 입력해 주세요."));
+        List<OutletLine> lines = agg.entrySet().stream()
+                .sorted(Comparator.comparingInt((Map.Entry<Key, int[]> e) -> aggOutlet.get(e.getKey()).sortOrder())
+                        .thenComparingLong(e -> e.getKey().price()))
+                .map(e -> {
+                    Outlet o = aggOutlet.get(e.getKey());
+                    return new OutletLine(o.code(), o.name(), o.group(), e.getValue()[0], o.boxesPerUnit(), e.getKey().price(),
+                            excluded.contains(o.code()));
+                }).toList();
 
         // 기타 공제
         List<ExtraDeduction> extras = new ArrayList<>();
@@ -272,16 +327,20 @@ public class SettlementService {
         extras.addAll(manual);
 
         // v1.5: 운송비는 선별 박스 × 330원(운송 이용 회원만)
-        SettlementInput input = new SettlementInput(lines, head.packing(), member.transportApplied(), extras);
-        return new Ctx(member, head.date(), settleDate, input, applied, source, master.rateSnapshot(settleDate), warnings, notices,
-                incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded);
+        int packing = heads.stream().mapToInt(Head::packing).sum();
+        SettlementInput input = new SettlementInput(lines, packing, member.transportApplied(), extras);
+        List<SortDay> days = daysQty.entrySet().stream().map(e -> new SortDay(e.getKey(), e.getValue())).toList();
+        return new Ctx(member, periodFrom, periodTo, settleDate, auctionFrom, auctionTo, input, applied, source,
+                master.rateSnapshot(settleDate), warnings, notices,
+                incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded,
+                days, heads.get(0).id());
     }
 
     // ───── 확정(재정산 포함) ─────
 
     @Transactional
     public long confirm(PreviewRequest req) {
-        return doConfirm(req);
+        return doConfirm(req, null);
     }
 
     /** 정산의 효과(인큐 연결·이월 차감·회비 월)를 되돌린다. 그 회원의 가장 최근 정산에만 쓴다. */
@@ -292,7 +351,8 @@ public class SettlementService {
         members.updateLastFeeMonth(p.memberId(), p.prevFeeMonth());
     }
 
-    private long doConfirm(PreviewRequest req) {
+    private long doConfirm(PreviewRequest req, Long batchId) {
+        List<Long> ids = ids(req);
         Ctx c = build(req);
         if (!c.warnings().isEmpty()) throw new IllegalStateException(String.join(" ", c.warnings()));
         String reason = SettlementRules.cleanReason(req.reason());
@@ -302,24 +362,30 @@ public class SettlementService {
             if (n == 0) throw new IllegalArgumentException("발행 명의를 찾을 수 없습니다: " + req.issuerId());
         }
 
-        Optional<Row> latest = latestOfReceipt(req.receiptId());
+        Optional<Row> latest = latestOfReceipts(ids);
         Optional<Row> confirmed = latest.filter(p -> "CONFIRMED".equals(p.status()));
         String prevFeeMonth = c.member().lastFeeMonth();
+
+        if (confirmed.isEmpty()) {
+            long notOpen = jdbc.sql("SELECT COUNT(*) FROM receipt WHERE id IN (:ids) AND status <> 'OPEN'").param("ids", ids).query(Long.class).single();
+            if (notOpen > 0) throw new IllegalStateException("이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 사유와 함께 진행해 주세요)");
+        }
 
         // 재정산이면 사유 필수, 그 회원의 가장 최근 정산이어야 하며, 이전 판을 대체 처리하고 그 효과를 되돌린다.
         if (confirmed.isPresent()) {
             if (reason == null) throw new IllegalArgumentException("재정산은 사유를 입력해야 합니다");
             Row p = confirmed.get();
             ensureLatest(p);
-            jdbc.sql("UPDATE settlement SET status = 'SUPERSEDED' WHERE id = :id").param("id", p.id()).update();
+            jdbc.sql("UPDATE settlement SET status = 'SUPERSEDED', needs_resettle = FALSE WHERE id = :id").param("id", p.id()).update();
             revertEffects(p);
             prevFeeMonth = p.prevFeeMonth();
             c = build(req); // 되돌린 상태로 다시 계산
+            if (batchId == null) batchId = p.batchId();   // 재정산은 원래 일괄 정산에 그대로 속한다
         }
         SettlementResult r = calculator.calculate(c.input(), c.rates());
         LocalDate settleDate = c.settleDate();
 
-        // 이 입고에 대해 앞선 판들까지 이미 회원에게 보낸 금액(이체 완료였다면 그 입금액)
+        // 이 선별 건들에 대해 앞선 판들까지 이미 회원에게 보낸 금액(이체 완료였다면 그 입금액)
         long paidBefore = latest.map(p -> SettlementRules.paidSoFar(p.transferred(), p.payout(), p.paidBefore())).orElse(0L);
         int revision = latest.map(p -> p.revision() + 1).orElse(1);
         Long supersedes = latest.map(Row::id).orElse(null);
@@ -328,16 +394,20 @@ public class SettlementService {
         jdbc.sql("""
                 INSERT INTO settlement (receipt_id, member_id, settle_date, revision, status, issuer_id, total_boxes,
                        sales_amount, nh_reference_amount, deduction_total, payout, carry_over, rate_snapshot, reason,
-                       prev_fee_month, paid_before, supersedes_id)
-                VALUES (:r, :m, :d, :rev, 'CONFIRMED', :iss, :tb, :sa, :nh, :dt, :p, :co, :rs, :reason, :pfm, :pb, :sup)
+                       prev_fee_month, paid_before, supersedes_id, batch_id, period_from, period_to)
+                VALUES (:r, :m, :d, :rev, 'CONFIRMED', :iss, :tb, :sa, :nh, :dt, :p, :co, :rs, :reason, :pfm, :pb, :sup, :batch, :pf, :pt)
                 """)
-                .param("r", req.receiptId()).param("m", c.member().id()).param("d", settleDate).param("rev", revision)
+                .param("r", c.anchorReceiptId()).param("m", c.member().id()).param("d", settleDate).param("rev", revision)
                 .param("iss", req.issuerId()).param("tb", r.totalBoxes()).param("sa", r.salesAmount())
                 .param("nh", r.nhReferenceAmount()).param("dt", r.deductionTotal()).param("p", r.payout())
                 .param("co", r.carryOverToNext()).param("rs", c.rates().toString()).param("reason", reason)
                 .param("pfm", prevFeeMonth).param("pb", paidBefore).param("sup", supersedes)
+                .param("batch", batchId).param("pf", c.periodFrom()).param("pt", c.periodTo())
                 .update(kh);
         long sid = kh.getKey().longValue();
+        for (long rid : ids) {
+            jdbc.sql("INSERT INTO settlement_receipt (settlement_id, receipt_id) VALUES (:s, :r)").param("s", sid).param("r", rid).update();
+        }
 
         int order = 0;
         Map<String, Outlet> byCode = master.outletsByCode();
@@ -376,10 +446,10 @@ public class SettlementService {
         if (c.feeMonthAfter() != null)
             members.updateLastFeeMonth(c.member().id(), c.feeMonthAfter());
 
-        jdbc.sql("UPDATE receipt SET status = 'SETTLED' WHERE id = :r").param("r", req.receiptId()).update();
+        jdbc.sql("UPDATE receipt SET status = 'SETTLED' WHERE id IN (:ids)").param("ids", ids).update();
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("payout", r.payout()); after.put("revision", revision); after.put("paidBefore", paidBefore);
-        after.put("overpaid", overpaid); after.put("reason", reason);
+        after.put("overpaid", overpaid); after.put("reason", reason); after.put("receipts", ids.size());
         audit.record("settlement", sid, revision == 1 ? "CONFIRM" : "RESETTLE",
                 confirmed.map(p -> Map.<String, Object>of("settlementId", p.id(), "payout", p.payout())).orElse(null), after);
         return sid;
@@ -387,63 +457,211 @@ public class SettlementService {
 
     // ───── 취소 ─────
 
-    /** 확정한 정산을 취소하고 입고를 미정산으로 되돌린다. 그 회원의 가장 최근 정산만 취소할 수 있다. */
+    /** 확정한 정산을 취소하고 선별 건을 미정산으로 되돌린다. 그 회원의 가장 최근 정산만 취소할 수 있다. */
     @Transactional
     public void cancel(long settlementId, String reasonIn) {
         Row p = confirmedOrThrow(settlementId);
         String reason = SettlementRules.cleanReason(reasonIn);
         if (reason == null) throw new IllegalArgumentException("정산을 취소하려면 사유를 입력해 주세요");
         ensureLatest(p);
+        cancelRow(p, reason);
+    }
+
+    private void cancelRow(Row p, String reason) {
         revertEffects(p);
         String stored = ("취소: " + reason);
-        jdbc.sql("UPDATE settlement SET status = 'CANCELLED', reason = :r WHERE id = :id")
+        jdbc.sql("UPDATE settlement SET status = 'CANCELLED', reason = :r, needs_resettle = FALSE WHERE id = :id")
                 .param("r", stored.length() > 200 ? stored.substring(0, 200) : stored).param("id", p.id()).update();
-        jdbc.sql("UPDATE receipt SET status = 'OPEN' WHERE id = :r").param("r", p.receiptId()).update();
+        jdbc.sql("UPDATE receipt SET status = 'OPEN' WHERE id IN (SELECT receipt_id FROM settlement_receipt WHERE settlement_id = :s)")
+                .param("s", p.id()).update();
         audit.record("settlement", p.id(), "CANCEL", Map.of("payout", p.payout(), "transferred", p.transferred()), Map.of("reason", reason));
+    }
+
+    /**
+     * 일괄 정산 한 묶음을 통째로 취소한다. 입금(이체 완료) 처리된 정산이 하나라도 있으면 취소할 수 없다
+     * (이미 나간 돈이 있으므로 '이체 완료' 표시를 먼저 풀거나 그 회원만 재정산으로 고친다).
+     */
+    @Transactional
+    public void cancelBatch(long batchId, String reasonIn) {
+        String reason = SettlementRules.cleanReason(reasonIn);
+        if (reason == null) throw new IllegalArgumentException("정산을 취소하려면 사유를 입력해 주세요");
+        String st = jdbc.sql("SELECT status FROM settlement_batch WHERE id = :id").param("id", batchId).query(String.class).optional()
+                .orElseThrow(() -> new IllegalArgumentException("일괄 정산을 찾을 수 없습니다: " + batchId));
+        if (!"CONFIRMED".equals(st)) throw new IllegalArgumentException("이미 취소된 일괄 정산입니다");
+        List<Row> rows = jdbc.sql(ROW_SQL + " WHERE batch_id = :b AND status = 'CONFIRMED' ORDER BY id DESC").param("b", batchId)
+                .query((rs, i) -> rowOf(rs)).list();
+        List<String> paid = new ArrayList<>();
+        for (Row r : rows) {
+            if (r.transferred()) paid.add(memberLabel(r.memberId()));
+        }
+        if (!paid.isEmpty()) {
+            throw new IllegalStateException("입금 처리가 끝난 정산이 있어 묶음 전체를 취소할 수 없습니다(" + String.join(", ", paid)
+                    + "). 이체 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.");
+        }
+        for (Row r : rows) ensureLatest(r);
+        for (Row r : rows) cancelRow(r, reason);
+        jdbc.sql("UPDATE settlement_batch SET status = 'CANCELLED', reason = :r WHERE id = :id")
+                .param("r", reason).param("id", batchId).update();
+        audit.record("settlement_batch", batchId, "CANCEL", Map.of("settlements", rows.size()), Map.of("reason", reason));
+    }
+
+    private String memberLabel(long memberId) {
+        return members.findById(memberId).map(m -> m.memberNo() + "번 " + m.name()).orElse("회원 " + memberId);
     }
 
     // ───── 일괄 정산 ─────
 
-    public record BatchRequest(List<Long> receiptIds, LocalDate settleDate, boolean chargeFee, boolean includeIncu, Long issuerId) {}
-
-    public record BatchResult(long receiptId, String memberName, LocalDate receiptDate, boolean ok, Long settlementId,
-                              Long payout, String error) {}
+    /** 회원별 정산 옵션(회비·인큐 공제 여부, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값을 쓴다. */
+    public record MemberOption(long memberId, Boolean chargeFee, Boolean includeIncu, List<ExtraDeduction> manualDeductions,
+                               Set<String> commissionExcludedCodes, String reason) {}
 
     /**
-     * 새 입고들을 자동 계산(시세·공제 기본값)으로 한꺼번에 확정한다. 건마다 따로 저장하므로 어떤 건이 실패해도(시세 없음 등)
-     * 나머지는 정산되고, 실패한 건은 이유와 함께 돌려준다. 입고일 순서로 처리해 같은 회원의 회비·이월이 순서대로 이어진다.
-     * 이미 정산된 입고는 처리하지 않는다(재정산은 건별로 사유와 함께).
+     * 일괄 정산 요청: 이번에 정산할 선별 건 전체(여러 회원·여러 선별일).
+     *
+     * @param auctionFrom  평균 시세에 쓸 공판 결과 기간(비우면 가장 이른 선별일 ~ 정산일)
+     * @param priceOverrides 등급 시세를 모든 회원에게 같게 직접 고치는 값(코드 → 시세)
      */
-    public List<BatchResult> confirmBatch(BatchRequest req) {
-        if (req == null || req.receiptIds() == null || req.receiptIds().isEmpty()) throw new IllegalArgumentException("정산할 입고를 선택해 주세요");
-        if (req.receiptIds().size() > 300) throw new IllegalArgumentException("한 번에 300건까지 정산할 수 있습니다");
-        record Head(long id, String name, LocalDate date) {}
-        List<Head> heads = jdbc.sql("""
-                SELECT r.id, m.name, r.receipt_date FROM receipt r JOIN member m ON m.id = r.member_id
-                 WHERE r.id IN (:ids) ORDER BY r.receipt_date, r.seq, m.sort_order, r.id
-                """).param("ids", req.receiptIds())
-                .query((rs, i) -> new Head(rs.getLong(1), rs.getString(2), rs.getDate(3).toLocalDate())).list();
-        Set<Long> found = new HashSet<>();
-        List<BatchResult> out = new ArrayList<>();
-        for (Head h : heads) {
-            found.add(h.id());
+    public record BatchRequest(List<Long> receiptIds, LocalDate settleDate, LocalDate auctionFrom, LocalDate auctionTo,
+                               Map<String, Long> priceOverrides, boolean chargeFee, boolean includeIncu, Long issuerId,
+                               List<MemberOption> memberOptions) {}
+
+    public record BatchPreview(LocalDate periodFrom, LocalDate periodTo, LocalDate settleDate,
+                               LocalDate auctionFrom, LocalDate auctionTo,
+                               Map<String, Long> averagePrices, List<BatchRules.Reconcile> reconcile,
+                               List<String> reconcileWarnings, List<Preview> members, List<String> warnings,
+                               long totalPayout, long totalTransfer) {}
+
+    public record BatchMemberResult(long memberId, int memberNo, String memberName, long settlementId, long payout) {}
+
+    public record BatchConfirm(long batchId, LocalDate settleDate, List<BatchMemberResult> members, long totalPayout) {}
+
+    private record Group(long memberId, List<Long> receiptIds) {}
+
+    /** 선택한 선별 건을 회원별로 묶는다(정산하지 않은 건만, 선별 결과가 있는 건만). 회원 표시 순서대로. */
+    private List<Group> groupByMember(BatchRequest req) {
+        if (req == null || req.receiptIds() == null || req.receiptIds().isEmpty()) throw new IllegalArgumentException("정산할 선별 건을 선택해 주세요");
+        List<Long> ids = req.receiptIds().stream().distinct().toList();
+        if (ids.size() > BatchRules.MAX_RECEIPTS) throw new IllegalArgumentException("한 번에 %d건까지 정산할 수 있습니다".formatted(BatchRules.MAX_RECEIPTS));
+        record R(long id, long memberId, String status, long lines) {}
+        List<R> rs = jdbc.sql("""
+                SELECT r.id, r.member_id, r.status, (SELECT COUNT(*) FROM receipt_line rl WHERE rl.receipt_id = r.id)
+                  FROM receipt r JOIN member m ON m.id = r.member_id
+                 WHERE r.id IN (:ids) ORDER BY m.sort_order, m.member_no, r.receipt_date, r.seq, r.id
+                """).param("ids", ids)
+                .query((rr, i) -> new R(rr.getLong(1), rr.getLong(2), rr.getString(3), rr.getLong(4))).list();
+        if (rs.size() != ids.size()) throw new IllegalArgumentException("선별 건을 찾을 수 없습니다");
+        for (R r : rs) {
+            if (!"OPEN".equals(r.status())) throw new IllegalStateException("이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 진행해 주세요)");
+            if (r.lines() == 0) throw new IllegalArgumentException("선별 결과가 없는 건이 들어 있습니다. 선별 결과가 있는 건만 선택해 주세요");
+        }
+        Map<Long, List<Long>> by = new LinkedHashMap<>();
+        rs.forEach(r -> by.computeIfAbsent(r.memberId(), k -> new ArrayList<>()).add(r.id()));
+        return by.entrySet().stream().map(e -> new Group(e.getKey(), e.getValue())).toList();
+    }
+
+    private PreviewRequest memberRequest(BatchRequest req, Group g) {
+        MemberOption o = req.memberOptions() == null ? null
+                : req.memberOptions().stream().filter(x -> x.memberId() == g.memberId()).findFirst().orElse(null);
+        return new PreviewRequest(g.receiptIds(), req.settleDate(), req.auctionFrom(), req.auctionTo(), req.priceOverrides(),
+                o != null && o.chargeFee() != null ? o.chargeFee() : req.chargeFee(),
+                o != null && o.includeIncu() != null ? o.includeIncu() : req.includeIncu(),
+                o == null ? Set.of() : o.commissionExcludedCodes(), o == null ? List.of() : o.manualDeductions(),
+                req.issuerId(), o == null ? null : o.reason());
+    }
+
+    /** 일괄 정산 미리보기: 등급별 평균 시세, 선별·판매 수량 대조(경고만), 전 회원 정산 결과. 저장하지 않는다. */
+    public BatchPreview previewBatch(BatchRequest req) {
+        List<Group> groups = groupByMember(req);
+        List<Preview> previews = new ArrayList<>();
+        for (Group g : groups) previews.add(previewNow(memberRequest(req, g)));
+        Preview first = previews.get(0);
+        LocalDate periodFrom = previews.stream().map(Preview::periodFrom).min(Comparator.naturalOrder()).orElseThrow();
+        LocalDate periodTo = previews.stream().map(Preview::periodTo).max(Comparator.naturalOrder()).orElseThrow();
+
+        // 모든 회원에게 같은 평균 시세(공판장 등급): 직접 고친 값이 있으면 그 값
+        Map<String, Long> avg = prices.averageMarketPrices(first.auctionFrom(), first.auctionTo());
+        Map<String, Long> shown = new LinkedHashMap<>();
+        master.outlets(true).stream().filter(o -> o.group() == OutletGroup.MARKET_GRADE).forEach(o -> {
+            Long v = req.priceOverrides() != null && req.priceOverrides().containsKey(o.code()) ? req.priceOverrides().get(o.code()) : avg.get(o.code());
+            if (v != null) shown.put(o.code(), v);
+        });
+
+        Map<String, String> names = new LinkedHashMap<>();
+        master.outlets(true).stream().filter(o -> o.group() == OutletGroup.MARKET_GRADE).forEach(o -> names.put(o.code(), o.name()));
+        Map<String, Long> selected = new HashMap<>();
+        jdbc.sql("""
+                SELECT o.code, SUM(rl.input_qty * o.boxes_per_unit)
+                  FROM receipt_line rl JOIN outlet_grade o ON o.id = rl.outlet_grade_id
+                 WHERE rl.receipt_id IN (:ids) AND o.group_code = 'MARKET_GRADE' GROUP BY o.code
+                """).param("ids", req.receiptIds().stream().distinct().toList())
+                .query((java.sql.ResultSet rs) -> { selected.put(rs.getString(1), rs.getLong(2)); });
+        Map<String, Long> auction = new HashMap<>();
+        jdbc.sql("""
+                SELECT o.code, SUM(ar.boxes) FROM auction_result ar JOIN outlet_grade o ON o.id = ar.outlet_grade_id
+                 WHERE ar.sale_date BETWEEN :f AND :t GROUP BY o.code
+                """).param("f", first.auctionFrom()).param("t", first.auctionTo())
+                .query((java.sql.ResultSet rs) -> { auction.put(rs.getString(1), rs.getLong(2)); });
+        List<BatchRules.Reconcile> rec = BatchRules.reconcile(names, selected, auction);
+        List<String> recWarn = rec.stream().map(BatchRules::warning).filter(Objects::nonNull).toList();
+
+        List<String> warnings = previews.stream().flatMap(p -> p.warnings().stream()).distinct().toList();
+        long total = previews.stream().mapToLong(p -> p.result().payout()).sum();
+        long transfer = previews.stream().mapToLong(p -> p.result().transferAmount()).sum();
+        return new BatchPreview(periodFrom, periodTo, first.settleDate(), first.auctionFrom(), first.auctionTo(),
+                shown, rec, recWarn, previews, warnings, total, transfer);
+    }
+
+    /**
+     * 일괄 확정. 전 회원을 한 번에 저장하며, 하나라도 안 되면(시세 없음 등) 아무것도 저장하지 않고 이유를 알려 준다.
+     * 정산서는 회원별로 정산 기간을 합쳐 1장이다.
+     */
+    @Transactional
+    public BatchConfirm confirmBatch(BatchRequest req) {
+        List<Group> groups = groupByMember(req);
+        List<PreviewRequest> reqs = groups.stream().map(g -> memberRequest(req, g)).toList();
+        // 먼저 전원을 미리 계산해 문제를 한꺼번에 알려 준다
+        List<String> problems = new ArrayList<>();
+        List<Preview> previews = new ArrayList<>();
+        for (int i = 0; i < reqs.size(); i++) {
+            PreviewRequest pr = reqs.get(i);
             try {
-                Long sid = tx.execute(status -> {
-                    String st = jdbc.sql("SELECT status FROM receipt WHERE id = :id").param("id", h.id()).query(String.class).single();
-                    if (!"OPEN".equals(st)) throw new IllegalStateException("이미 정산된 입고입니다(재정산은 건별로 사유와 함께 진행해 주세요)");
-                    return doConfirm(new PreviewRequest(h.id(), req.settleDate(), Map.of(), req.chargeFee(), req.includeIncu(),
-                            Set.of(), List.of(), req.issuerId(), null));
-                });
-                long payout = jdbc.sql("SELECT payout FROM settlement WHERE id = :id").param("id", sid).query(Long.class).single();
-                out.add(new BatchResult(h.id(), h.name(), h.date(), true, sid, payout, null));
+                Preview p = previewNow(pr);
+                previews.add(p);
+                if (!p.warnings().isEmpty()) problems.add(p.memberNo() + "번 " + p.memberName() + ": " + String.join(" ", p.warnings()));
+                if (pr.commissionExcludedCodes() != null && !pr.commissionExcludedCodes().isEmpty() && SettlementRules.cleanReason(pr.reason()) == null) {
+                    problems.add(p.memberNo() + "번 " + p.memberName() + ": 수수료를 제외하려면 사유를 입력해 주세요");
+                }
             } catch (RuntimeException e) {
-                out.add(new BatchResult(h.id(), h.name(), h.date(), false, null, null, e.getMessage()));
+                problems.add(memberLabel(groups.get(i).memberId()) + ": " + e.getMessage());
             }
         }
-        for (long id : req.receiptIds()) {
-            if (!found.contains(id)) out.add(new BatchResult(id, null, null, false, null, null, "입고를 찾을 수 없습니다: " + id));
+        if (!problems.isEmpty()) throw new IllegalStateException("정산할 수 없는 항목이 있어 아무것도 저장하지 않았습니다. " + String.join(" / ", problems));
+
+        Preview first = previews.get(0);
+        LocalDate periodFrom = previews.stream().map(Preview::periodFrom).min(Comparator.naturalOrder()).orElseThrow();
+        LocalDate periodTo = previews.stream().map(Preview::periodTo).max(Comparator.naturalOrder()).orElseThrow();
+        Map<String, Long> avg = new LinkedHashMap<>(prices.averageMarketPrices(first.auctionFrom(), first.auctionTo()));
+        if (req.priceOverrides() != null) avg.putAll(req.priceOverrides());
+        var kh = new GeneratedKeyHolder();
+        jdbc.sql("""
+                INSERT INTO settlement_batch (settle_date, period_from, period_to, auction_from, auction_to, avg_prices)
+                VALUES (:d, :pf, :pt, :af, :at, :avg)
+                """).param("d", first.settleDate()).param("pf", periodFrom).param("pt", periodTo)
+                .param("af", first.auctionFrom()).param("at", first.auctionTo()).param("avg", String.valueOf(avg))
+                .update(kh);
+        long batchId = kh.getKey().longValue();
+
+        List<BatchMemberResult> out = new ArrayList<>();
+        long total = 0;
+        for (int i = 0; i < reqs.size(); i++) {
+            long sid = doConfirm(reqs.get(i), batchId);
+            long payout = jdbc.sql("SELECT payout FROM settlement WHERE id = :id").param("id", sid).query(Long.class).single();
+            Preview p = previews.get(i);
+            out.add(new BatchMemberResult(p.memberId(), p.memberNo(), p.memberName(), sid, payout));
+            total += payout;
         }
-        return out;
+        audit.record("settlement_batch", batchId, "CONFIRM", null, Map.of("members", out.size(), "totalPayout", total));
+        return new BatchConfirm(batchId, first.settleDate(), out, total);
     }
 
     // ───── 확정 내역(재정산 화면) ─────
@@ -451,7 +669,8 @@ public class SettlementService {
     public record Listed(long id, long receiptId, LocalDate receiptDate, int seq, long memberId, int memberNo, String memberName,
                          LocalDate settleDate, int revision, String status, long payout, long paidBefore, long transferAmount,
                          long overpaid, String kind, boolean sent, boolean transferred, String reason, String issuerName,
-                         boolean canResettle) {}
+                         boolean canResettle, LocalDate periodFrom, LocalDate periodTo, Long batchId, boolean needsResettle,
+                         List<Long> receiptIds) {}
 
     /** 정산일 기간(양끝 포함)의 정산 목록. includeOld 가 아니면 최신판(CONFIRMED)만. */
     public List<Listed> list(LocalDate from, LocalDate to, Long memberId, boolean includeOld) {
@@ -461,7 +680,9 @@ public class SettlementService {
                 SELECT s.id, s.receipt_id, r.receipt_date, r.seq, m.id, m.member_no, m.name, s.settle_date, s.revision, s.status,
                        s.payout, s.paid_before, s.sent_at IS NOT NULL, s.transferred_at IS NOT NULL, s.reason, i.name,
                        (s.status = 'CONFIRMED' AND NOT EXISTS (SELECT 1 FROM settlement s2 WHERE s2.member_id = s.member_id
-                                                                  AND s2.status = 'CONFIRMED' AND s2.id > s.id))
+                                                                  AND s2.status = 'CONFIRMED' AND s2.id > s.id)),
+                       COALESCE(s.period_from, r.receipt_date), COALESCE(s.period_to, r.receipt_date), s.batch_id, s.needs_resettle,
+                       (SELECT GROUP_CONCAT(sr.receipt_id ORDER BY sr.receipt_id) FROM settlement_receipt sr WHERE sr.settlement_id = s.id)
                   FROM settlement s
                   JOIN receipt r ON r.id = s.receipt_id
                   JOIN member m ON m.id = s.member_id
@@ -474,10 +695,14 @@ public class SettlementService {
                 .query((rs, i) -> {
                     long payout = rs.getLong(11), paidBefore = rs.getLong(12);
                     var t = SettlementRules.transfer(payout, paidBefore);
+                    List<Long> rids = new ArrayList<>();
+                    String csv = rs.getString(22);
+                    if (csv != null) for (String x : csv.split(",")) rids.add(Long.parseLong(x.trim()));
                     return new Listed(rs.getLong(1), rs.getLong(2), rs.getDate(3).toLocalDate(), rs.getInt(4), rs.getLong(5),
                             rs.getInt(6), rs.getString(7), rs.getDate(8).toLocalDate(), rs.getInt(9), rs.getString(10),
                             payout, paidBefore, t.amount(), t.overpaid(), t.kind(), rs.getBoolean(13), rs.getBoolean(14),
-                            rs.getString(15), rs.getString(16), rs.getBoolean(17));
+                            rs.getString(15), rs.getString(16), rs.getBoolean(17),
+                            rs.getDate(18).toLocalDate(), rs.getDate(19).toLocalDate(), (Long) rs.getObject(20), rs.getBoolean(21), rids);
                 }).list();
     }
 
@@ -489,13 +714,13 @@ public class SettlementService {
      */
     public record Transfer(long settlementId, int memberNo, String memberName, String bankName, String bankAccount,
                            long amount, boolean sent, boolean transferred, long payout, long paidBefore, long overpaid,
-                           String kind, boolean missingAccount) {}
+                           String kind, boolean missingAccount, boolean needsResettle) {}
 
     /** 정산일이 settleDate 인 확정 정산의 이체 목록(입금일은 정산서를 보낸 다음 날) */
     public List<Transfer> transfers(LocalDate settleDate) {
         return jdbc.sql("""
                 SELECT s.id, m.member_no, m.name, m.bank_name, m.bank_account, s.payout, s.paid_before,
-                       s.sent_at IS NOT NULL, s.transferred_at IS NOT NULL
+                       s.sent_at IS NOT NULL, s.transferred_at IS NOT NULL, s.needs_resettle
                   FROM settlement s JOIN member m ON m.id = s.member_id
                  WHERE s.settle_date = :d AND s.status = 'CONFIRMED'
                  ORDER BY m.sort_order, m.member_no
@@ -506,7 +731,7 @@ public class SettlementService {
                     String bank = rs.getString(4), acct = rs.getString(5);
                     return new Transfer(rs.getLong(1), rs.getInt(2), rs.getString(3), bank, acct, t.amount(),
                             rs.getBoolean(8), rs.getBoolean(9), payout, paidBefore, t.overpaid(), t.kind(),
-                            t.amount() > 0 && (acct == null || acct.isBlank()));
+                            t.amount() > 0 && (acct == null || acct.isBlank()), rs.getBoolean(10));
                 })
                 .list();
     }
@@ -518,10 +743,16 @@ public class SettlementService {
         jdbc.sql("UPDATE settlement SET sent_at = " + (on ? "CURRENT_TIMESTAMP" : "NULL") + " WHERE id = :id").param("id", r.id()).update();
     }
 
-    /** 이체 완료 표시 on/off. 이체할 금액이 없는 정산은 표시할 수 없다. */
+    /**
+     * 입금(이체 완료) 처리 on/off. 이체할 금액이 없는 정산은 표시할 수 없고, 선별 수량을 고쳐 재정산이 필요한 정산도 표시할 수 없다.
+     * 입금 처리가 되면 그 정산에 합산된 선별 건은 수정이 잠긴다.
+     */
     @Transactional
     public void markTransferred(long settlementId, boolean on) {
         Row r = confirmedOrThrow(settlementId);
+        if (on && r.needsResettle()) {
+            throw new IllegalStateException("선별 수량을 고쳐서 정산 금액이 맞지 않습니다. 재정산한 뒤 입금 처리해 주세요");
+        }
         if (on && SettlementRules.transfer(r.payout(), r.paidBefore()).amount() == 0) {
             throw new IllegalArgumentException("이체할 금액이 없는 정산입니다");
         }
@@ -529,12 +760,12 @@ public class SettlementService {
         audit.record("settlement", r.id(), on ? "TRANSFERRED" : "TRANSFER_UNDONE", null, Map.of("payout", r.payout(), "paidBefore", r.paidBefore()));
     }
 
-    /** 그 정산일의 이체할 금액이 있는 모든 정산을 이체 완료로 표시. 표시한 건수를 돌려준다. */
+    /** 그 정산일의 이체할 금액이 있는 모든 정산을 이체 완료로 표시. 표시한 건수를 돌려준다. 재정산이 필요한 정산은 건너뛴다. */
     @Transactional
     public int markAllTransferred(LocalDate settleDate) {
         int n = 0;
         for (Transfer t : transfers(settleDate)) {
-            if (t.amount() > 0 && !t.transferred()) { markTransferred(t.settlementId(), true); n++; }
+            if (t.amount() > 0 && !t.transferred() && !t.needsResettle()) { markTransferred(t.settlementId(), true); n++; }
         }
         return n;
     }
