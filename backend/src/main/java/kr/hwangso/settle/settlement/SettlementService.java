@@ -443,6 +443,13 @@ public class SettlementService {
                     .param("u", l.unitPrice()).param("a", l.amount()).param("x", l.commissionExcluded())
                     .param("ord", order++).update();
         }
+        // 정산서의 선별일별 박스 내역(확정 당시 그대로)
+        for (SortDay day : c.days()) {
+            for (var e : day.qty().entrySet()) {
+                jdbc.sql("INSERT INTO settlement_day (settlement_id, day, outlet_grade_id, input_qty) VALUES (:s, :d, :o, :q)")
+                        .param("s", sid).param("d", day.date()).param("o", byCode.get(e.getKey()).id()).param("q", e.getValue()).update();
+            }
+        }
         for (DeductionLine d : r.deductions()) {
             jdbc.sql("""
                     INSERT INTO settlement_deduction (settlement_id, type, memo, qty, unit_price, amount)

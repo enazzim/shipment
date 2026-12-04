@@ -30,7 +30,7 @@ class ReportXlsxTest {
     @Test
     void detailHoldsNumbersAndLeavesEmartAmountBlank() throws Exception {
         var lines = List.of(new ReportService.DetailLine("이마트", 14L, 19000L, null), new ReportService.DetailLine("쿠팡2", 4L, 13500L, 54000L));
-        var row = new ReportService.DetailRow(1, LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 22), 1, lines, 18, 54000, 13100, 40900);
+        var row = new ReportService.DetailRow(1, LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 12), LocalDate.of(2026, 11, 22), 1, lines, 18, 54000, 13100, 40900);
         var d = new ReportService.Detail(1, 1, "김황소", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), List.of(row), 18, 54000, 13100, 40900);
         Sheet s = sheet(ReportXlsx.detail(d));
         assertTrue(s.getFitToPage());
@@ -41,6 +41,30 @@ class ReportXlsxTest {
         assertNotNull(emart);
         assertEquals(14, emart.getCell(3).getNumericCellValue(), 0);
         assertEquals(CellType.BLANK, emart.getCell(5).getCellType(), "이마트 금액은 빈칸");
+    }
+
+    @Test
+    void seasonHasBoxesSalesDeductionsAndPayoutPerMember() throws Exception {
+        var kim = new ReportService.SeasonRow(1, 1, "김황소", List.of(24L, 4L, 80L), 108, 1_974_000,
+                List.of(54_000L, 0L, 58_800L, 134_400L, 0L, 0L, 20_000L, 0L, 8_000L), 275_200, 1_698_800);
+        var park = new ReportService.SeasonRow(2, 2, "박작목", List.of(5L, 0L, 20L), 25, 480_000,
+                List.of(12_500L, 0L, 14_000L, 33_600L, 0L, 30_000L, 0L, 0L, 0L), 90_100, 389_900);
+        var tot = new ReportService.SeasonRow(0, 0, "합계", List.of(29L, 4L, 100L), 133, 2_454_000,
+                List.of(66_500L, 0L, 72_800L, 168_000L, 0L, 30_000L, 20_000L, 0L, 8_000L), 365_300, 2_088_700);
+        var season = new ReportService.Season(LocalDate.of(2026, 10, 1), LocalDate.of(2027, 3, 31), List.of("이마트", "쿠팡2", "A특"),
+                ReportService.DEDUCTION_LABELS, List.of(kim, park), tot);
+        Sheet s = sheet(ReportXlsx.season(season));
+        assertTrue(s.getFitToPage());
+        String head = "";
+        for (org.apache.poi.ss.usermodel.Cell c : s.getRow(3)) head += c.getStringCellValue() + "|";
+        assertTrue(head.startsWith("번호|이름|이마트|쿠팡2|A특|박스 합계|판매금액|선별비|박스|화물|수수료|운송비|회비|인큐|전회 이월|기타|공제계|입금액"), head);
+        Row last = s.getRow(s.getLastRowNum());
+        assertEquals("합계", last.getCell(1).getStringCellValue());
+        assertEquals(133, last.getCell(5).getNumericCellValue(), 0);        // 박스 합계
+        assertEquals(2_454_000, last.getCell(6).getNumericCellValue(), 0);  // 판매금액
+        assertEquals(365_300, last.getCell(16).getNumericCellValue(), 0);   // 공제계
+        assertEquals(2_088_700, last.getCell(17).getNumericCellValue(), 0); // 입금액
+        assertEquals(1_698_800, s.getRow(4).getCell(17).getNumericCellValue(), 0);
     }
 
     @Test

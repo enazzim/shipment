@@ -157,6 +157,9 @@ ul.pending li.empty { color: var(--muted); cursor: default; }
 .statement tbody th { text-align: center; width: 24mm; font-weight: 600; }
 .statement td { text-align: right; }
 .statement td:last-child { text-align: left; font-size: 9.5pt; }
+.statement table.day td:last-child { text-align: right; font-size: inherit; }
+.statement table.day th, .statement table.day td { font-size: calc(10pt * var(--k)); padding-left: 1mm; padding-right: 1mm; }
+.statement table.day tbody th { width: auto; }
 .statement tr.sum th, .statement tr.sum td { background: #f4f4f4; font-weight: 700; }
 .statement tr.pay th, .statement tr.pay td { background: #e8f3ec; font-weight: 800; font-size: 12.5pt; }
 .statement footer { text-align: right; margin-top: 8mm; font-size: 12pt; font-weight: 700; }

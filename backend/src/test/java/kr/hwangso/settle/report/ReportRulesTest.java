@@ -34,10 +34,10 @@ class ReportRulesTest {
     }
 
     @Test
-    void averagePriceRoundsHalfUpAndHandlesNoBoxes() {
+    void averagePriceFloorsToWonAndHandlesNoBoxes() {
         assertEquals(13_500L, ReportRules.averagePrice(54_000, 4));
         assertEquals(6_180L, ReportRules.averagePrice(61_800, 10));
-        assertEquals(11L, ReportRules.averagePrice(21, 2), "10.5 는 반올림해 11");
+        assertEquals(10L, ReportRules.averagePrice(21, 2), "10.5 는 원 미만 버림(v1.5)해 10");
         assertNull(ReportRules.averagePrice(0, 0));
         assertNull(ReportRules.averagePrice(100, -1));
     }

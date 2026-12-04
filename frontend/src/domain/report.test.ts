@@ -34,9 +34,9 @@ describe('조회 검증(서버 ReportRules 와 같음)', () => {
     expect(msg(() => checkYear(2026.5))).toContain('연도');
     expect(msg(() => checkYear(null))).toContain('연도');
   });
-  it('평균 시세는 반올림, 박스 없으면 null', () => {
+  it('평균 시세는 원 미만 버림(v1.5), 박스 없으면 null', () => {
     expect(averagePrice(54000, 4)).toBe(13500);
-    expect(averagePrice(21, 2)).toBe(11);
+    expect(averagePrice(21, 2)).toBe(10);   // 10.5 → 10
     expect(averagePrice(0, 0)).toBeNull();
   });
 });
@@ -106,7 +106,7 @@ describe('출고처별 합계', () => {
     expect(o.rows[1]).toMatchObject({ boxes: 24, amount: 324000, averagePrice: 13500 });
     expect([o.totalBoxes, o.totalAmount]).toEqual([38, 324000]);
   });
-  it('시세가 다르면 평균은 박스 가중 평균(반올림)', () => {
+  it('시세가 다르면 평균은 박스 가중 평균(원 미만 버림)', () => {
     const mixed = [fact({ id: 1, memberId: 1, receiptDate: '2026-11-01', lines: [CP2(4, 12000)] }), fact({ id: 2, memberId: 1, receiptDate: '2026-11-02', lines: [CP2(10, 13500)] })];
     // (4×12,000 + 10×13,500) ÷ 14 = 183,000 ÷ 14 = 13,071.4 → 13,071
     expect(byOutletFrom(mixed, '2026-11-01', '2026-11-30').rows[0].averagePrice).toBe(13071);

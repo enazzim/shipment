@@ -30,7 +30,8 @@ public class ReportService {
 
     public record DetailLine(String outlet, Long boxes, Long price, Long amount) {}
 
-    public record DetailRow(long settlementId, LocalDate receiptDate, LocalDate settleDate, int revision, List<DetailLine> lines,
+    /** receiptDate = 정산 기간의 첫 선별일, periodTo = 마지막 선별일 */
+    public record DetailRow(long settlementId, LocalDate receiptDate, LocalDate periodTo, LocalDate settleDate, int revision, List<DetailLine> lines,
                             long totalBoxes, long salesAmount, long deductionTotal, long payout) {}
 
     public record Detail(long memberId, int memberNo, String memberName, LocalDate from, LocalDate to, List<DetailRow> rows,
@@ -40,15 +41,15 @@ public class ReportService {
         ReportRules.checkPeriod(from, to);
         Member m = members.findById(memberId).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
 
-        record Head(long id, LocalDate receiptDate, LocalDate settleDate, int revision, long boxes, long sales, long deduction, long payout) {}
+        record Head(long id, LocalDate receiptDate, LocalDate periodTo, LocalDate settleDate, int revision, long boxes, long sales, long deduction, long payout) {}
         List<Head> heads = jdbc.sql("""
-                SELECT s.id, r.receipt_date, s.settle_date, s.revision, s.total_boxes, s.sales_amount, s.deduction_total, s.payout
+                SELECT s.id, r.receipt_date, COALESCE(s.period_to, r.receipt_date), s.settle_date, s.revision, s.total_boxes, s.sales_amount, s.deduction_total, s.payout
                   FROM settlement s JOIN receipt r ON r.id = s.receipt_id
                  WHERE s.member_id = :m AND s.status = 'CONFIRMED' AND r.receipt_date BETWEEN :f AND :t
                  ORDER BY r.receipt_date, r.seq, s.id
                 """).param("m", memberId).param("f", from).param("t", to)
-                .query((rs, i) -> new Head(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getDate(3).toLocalDate(), rs.getInt(4),
-                        rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8))).list();
+                .query((rs, i) -> new Head(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getDate(3).toLocalDate(), rs.getDate(4).toLocalDate(), rs.getInt(5),
+                        rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9))).list();
 
         Map<Long, List<DetailLine>> lines = new HashMap<>();
         if (!heads.isEmpty()) {
@@ -65,7 +66,7 @@ public class ReportService {
                         return 0;
                     }).list();
         }
-        List<DetailRow> rows = heads.stream().map(h -> new DetailRow(h.id(), h.receiptDate(), h.settleDate(), h.revision(),
+        List<DetailRow> rows = heads.stream().map(h -> new DetailRow(h.id(), h.receiptDate(), h.periodTo(), h.settleDate(), h.revision(),
                 lines.getOrDefault(h.id(), List.of()), h.boxes(), h.sales(), h.deduction(), h.payout())).toList();
         return new Detail(m.id(), m.memberNo(), m.name(), from, to, rows,
                 rows.stream().mapToLong(DetailRow::totalBoxes).sum(), rows.stream().mapToLong(DetailRow::salesAmount).sum(),
@@ -123,6 +124,75 @@ public class ReportService {
         for (YearRow r : rows) for (int i = 0; i < 12; i++) { mb[i] += r.boxes()[i]; ma[i] += r.amounts()[i]; }
         return new Yearly(year, includeNh, rows, mb, ma, Arrays.stream(mb).sum(), Arrays.stream(ma).sum(),
                 rows.stream().mapToLong(YearRow::sortingFee).sum());
+    }
+
+    // ───── 회원별 작기 요약 ─────
+
+    /** 공제 열: 정산서의 공제 유형 순서 */
+    public static final List<String> DEDUCTION_TYPES = List.of("SORTING", "PACKING_BOX", "FREIGHT", "COMMISSION", "TRANSPORT", "MEMBERSHIP_FEE", "INCU", "CARRY_OVER", "MANUAL");
+    public static final List<String> DEDUCTION_LABELS = List.of("선별비", "박스", "화물", "수수료", "운송비", "회비", "인큐", "전회 이월", "기타");
+
+    /** boxes = outlets 순서의 출고처별 환산 박스, deductions = DEDUCTION_LABELS 순서의 공제 금액 */
+    public record SeasonRow(long memberId, int memberNo, String memberName, List<Long> boxes, long totalBoxes, long salesAmount,
+                            List<Long> deductions, long deductionTotal, long payout) {}
+
+    public record Season(LocalDate from, LocalDate to, List<String> outlets, List<String> deductionLabels, List<SeasonRow> rows, SeasonRow totals) {}
+
+    /**
+     * 회원별 작기 요약(총회·회원 확인용): 기간(예: 작기 6개월)의 등급별 박스, 판매금액, 공제 항목별 금액, 입금액.
+     * 확정된 정산만, 선별 기간의 첫 선별일 기준. 탈퇴한 회원도 그 기간에 정산이 있으면 나온다.
+     */
+    public Season season(LocalDate from, LocalDate to) {
+        ReportRules.checkPeriod(from, to);
+        Map<Long, Map<Long, Long>> boxesBy = new HashMap<>();   // 회원 → 출고처 → 박스
+        jdbc.sql("""
+                SELECT s.member_id, sl.outlet_grade_id, SUM(sl.boxes)
+                  FROM settlement_line sl JOIN settlement s ON s.id = sl.settlement_id JOIN receipt r ON r.id = s.receipt_id
+                 WHERE s.status = 'CONFIRMED' AND r.receipt_date BETWEEN :f AND :t
+                 GROUP BY s.member_id, sl.outlet_grade_id
+                """).param("f", from).param("t", to)
+                .query((java.sql.ResultSet rs) -> { boxesBy.computeIfAbsent(rs.getLong(1), k -> new HashMap<>()).put(rs.getLong(2), rs.getLong(3)); });
+        record Sum(long sales, long deduction, long payout) {}
+        Map<Long, Sum> sums = new HashMap<>();
+        jdbc.sql("""
+                SELECT s.member_id, SUM(s.sales_amount), SUM(s.deduction_total), SUM(s.payout)
+                  FROM settlement s JOIN receipt r ON r.id = s.receipt_id
+                 WHERE s.status = 'CONFIRMED' AND r.receipt_date BETWEEN :f AND :t GROUP BY s.member_id
+                """).param("f", from).param("t", to)
+                .query((java.sql.ResultSet rs) -> { sums.put(rs.getLong(1), new Sum(rs.getLong(2), rs.getLong(3), rs.getLong(4))); });
+        Map<Long, Map<String, Long>> dedBy = new HashMap<>();
+        jdbc.sql("""
+                SELECT s.member_id, sd.type, SUM(sd.amount)
+                  FROM settlement_deduction sd JOIN settlement s ON s.id = sd.settlement_id JOIN receipt r ON r.id = s.receipt_id
+                 WHERE s.status = 'CONFIRMED' AND r.receipt_date BETWEEN :f AND :t GROUP BY s.member_id, sd.type
+                """).param("f", from).param("t", to)
+                .query((java.sql.ResultSet rs) -> { dedBy.computeIfAbsent(rs.getLong(1), k -> new HashMap<>()).put(rs.getString(2), rs.getLong(3)); });
+
+        // 열: 사용 중인 출고처 + 사용을 멈췄어도 이 기간에 박스가 있는 출고처
+        Set<Long> used = new HashSet<>();
+        boxesBy.values().forEach(m -> used.addAll(m.keySet()));
+        List<kr.hwangso.settle.master.Outlet> cols = master.outlets(false).stream().filter(o -> o.active() || used.contains(o.id())).toList();
+
+        List<SeasonRow> rows = new ArrayList<>();
+        for (Member m : members.findAll(true)) {
+            Sum sum = sums.get(m.id());
+            if (sum == null) continue;
+            rows.add(seasonRow(m.id(), m.memberNo(), m.name(), cols, boxesBy.getOrDefault(m.id(), Map.of()), dedBy.getOrDefault(m.id(), Map.of()), sum.sales(), sum.deduction(), sum.payout()));
+        }
+        Map<Long, Long> allBoxes = new HashMap<>();
+        boxesBy.values().forEach(m -> m.forEach((k, v) -> allBoxes.merge(k, v, Long::sum)));
+        Map<String, Long> allDed = new HashMap<>();
+        dedBy.values().forEach(m -> m.forEach((k, v) -> allDed.merge(k, v, Long::sum)));
+        SeasonRow totals = seasonRow(0, 0, "합계", cols, allBoxes, allDed,
+                rows.stream().mapToLong(SeasonRow::salesAmount).sum(), rows.stream().mapToLong(SeasonRow::deductionTotal).sum(), rows.stream().mapToLong(SeasonRow::payout).sum());
+        return new Season(from, to, cols.stream().map(kr.hwangso.settle.master.Outlet::name).toList(), DEDUCTION_LABELS, rows, totals);
+    }
+
+    private static SeasonRow seasonRow(long id, int no, String name, List<kr.hwangso.settle.master.Outlet> cols, Map<Long, Long> boxes,
+                                       Map<String, Long> ded, long sales, long deduction, long payout) {
+        List<Long> b = cols.stream().map(o -> boxes.getOrDefault(o.id(), 0L)).toList();
+        List<Long> d = DEDUCTION_TYPES.stream().map(t -> ded.getOrDefault(t, 0L)).toList();
+        return new SeasonRow(id, no, name, b, b.stream().mapToLong(Long::longValue).sum(), sales, d, deduction, payout);
     }
 
     // ───── 출고처별 합계 ─────

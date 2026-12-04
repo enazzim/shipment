@@ -96,20 +96,20 @@ public final class ReportXlsx {
     public static byte[] detail(ReportService.Detail d) {
         try (Book b = new Book("판매 상세")) {
             b.title("회원별 판매 상세 — %d. %s".formatted(d.memberNo(), d.memberName()), 8);
-            b.note("입고일 %s ~ %s · 확정된 정산만".formatted(d.from(), d.to()));
+            b.note("선별일 %s ~ %s · 확정된 정산만".formatted(d.from(), d.to()));
             b.blank();
-            b.header("입고일", "정산일", "출고처", "박스", "시세", "금액", "공제", "입금액");
+            b.header("선별 기간", "정산일", "출고처", "박스", "시세", "금액", "공제", "입금액");
             for (var r : d.rows()) {
                 if (r.lines().isEmpty()) {
                     Row x = b.next();
-                    b.cell(x, 0, r.receiptDate().toString(), b.text); b.cell(x, 1, r.settleDate().toString(), b.text); b.cell(x, 2, "", b.text);
+                    b.cell(x, 0, periodText(r), b.text); b.cell(x, 1, r.settleDate().toString(), b.text); b.cell(x, 2, "", b.text);
                     b.num(x, 3, r.totalBoxes(), b.num); b.num(x, 4, null, b.num); b.num(x, 5, r.salesAmount(), b.num); b.num(x, 6, r.deductionTotal(), b.num); b.num(x, 7, r.payout(), b.num);
                     continue;
                 }
                 boolean first = true;
                 for (var l : r.lines()) {
                     Row x = b.next();
-                    b.cell(x, 0, first ? r.receiptDate().toString() : "", b.text);
+                    b.cell(x, 0, first ? periodText(r) : "", b.text);
                     b.cell(x, 1, first ? r.settleDate().toString() + (r.revision() > 1 ? " (" + r.revision() + "판)" : "") : "", b.text);
                     b.cell(x, 2, l.outlet(), b.text);
                     b.num(x, 3, l.boxes(), b.num); b.num(x, 4, l.price(), b.num); b.num(x, 5, l.amount(), b.num);
@@ -121,10 +121,53 @@ public final class ReportXlsx {
             b.cell(s, 0, "합계", b.sumText); b.cell(s, 1, "", b.sumText); b.cell(s, 2, "", b.sumText);
             b.num(s, 3, d.totalBoxes(), b.sumNum); b.num(s, 4, null, b.sumNum); b.num(s, 5, d.totalSales(), b.sumNum);
             b.num(s, 6, d.totalDeduction(), b.sumNum); b.num(s, 7, d.totalPayout(), b.sumNum);
-            return b.finish(8, new int[]{13, 18, 14, 10, 12, 14, 14, 14});
+            return b.finish(8, new int[]{24, 18, 14, 10, 12, 14, 14, 14});
         } catch (IOException e) {
             throw new IllegalStateException("엑셀을 만들지 못했습니다: " + e.getMessage(), e);
         }
+    }
+
+    private static String periodText(ReportService.DetailRow r) {
+        return r.receiptDate().equals(r.periodTo()) ? r.receiptDate().toString() : r.receiptDate() + " ~ " + r.periodTo();
+    }
+
+    /** 회원별 작기 요약: 회원 × (출고처별 박스, 판매금액, 공제 항목별 금액, 입금액) */
+    public static byte[] season(ReportService.Season s) {
+        try (Book b = new Book("작기 요약")) {
+            int n = s.outlets().size(), k = s.deductionLabels().size();
+            int cols = 2 + n + 2 + k + 2;
+            b.title("회원별 작기 요약", cols);
+            b.note("선별일 %s ~ %s · 확정된 정산만 · 박스는 환산 박스(쿠팡 콘티 = 2박스) · 판매금액은 이마트(농협 직접 정산) 제외".formatted(s.from(), s.to()));
+            b.blank();
+            String[] head = new String[cols];
+            head[0] = "번호"; head[1] = "이름";
+            for (int i = 0; i < n; i++) head[2 + i] = s.outlets().get(i);
+            head[2 + n] = "박스 합계"; head[3 + n] = "판매금액";
+            for (int i = 0; i < k; i++) head[4 + n + i] = s.deductionLabels().get(i);
+            head[4 + n + k] = "공제계"; head[5 + n + k] = "입금액";
+            b.header(head);
+            for (var r : s.rows()) seasonLine(b, r, n, k, false);
+            seasonLine(b, s.totals(), n, k, true);
+            int[] w = new int[cols];
+            w[0] = 7; w[1] = 12;
+            for (int i = 2; i < cols; i++) w[i] = 11;
+            w[3 + n] = 14; w[5 + n + k] = 14;
+            return b.finish(cols, w);
+        } catch (IOException e) {
+            throw new IllegalStateException("엑셀을 만들지 못했습니다: " + e.getMessage(), e);
+        }
+    }
+
+    private static void seasonLine(Book b, ReportService.SeasonRow r, int n, int k, boolean sum) {
+        Row x = b.next();
+        var t = sum ? b.sumText : b.text;
+        var nm = sum ? b.sumNum : b.num;
+        b.cell(x, 0, sum ? "" : String.valueOf(r.memberNo()), t);
+        b.cell(x, 1, r.memberName(), sum ? b.sumText : b.left);
+        for (int i = 0; i < n; i++) b.num(x, 2 + i, r.boxes().get(i), nm);
+        b.num(x, 2 + n, r.totalBoxes(), nm); b.num(x, 3 + n, r.salesAmount(), nm);
+        for (int i = 0; i < k; i++) b.num(x, 4 + n + i, r.deductions().get(i), nm);
+        b.num(x, 4 + n + k, r.deductionTotal(), nm); b.num(x, 5 + n + k, r.payout(), nm);
     }
 
     public static byte[] yearly(ReportService.Yearly y) {

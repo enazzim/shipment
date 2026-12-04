@@ -119,3 +119,35 @@ describe('인큐 공제 시연 모드(애호박 개수 × 장당 단가)', () =>
     expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(160_000);
   });
 });
+
+describe('회원별 작기 요약·정산서(시연 모드)', () => {
+  it('확정된 정산을 회원별로 등급별 박스·판매금액·공제 항목별·입금액으로 합친다', async () => {
+    const api = demoApi();
+    await api.saveWeekly('2026-12-02', { EMART: 19000, CP2: 13500 });
+    await api.saveWeekly('2026-12-09', { EMART: 20000, CP2: 13500 });
+    await api.addAuctions([
+      { saleDate: '2026-12-03', marketId: 1, outletCode: 'A_SPECIAL', boxes: 40, unitPrice: 23000, amount: 920000 },
+      { saleDate: '2026-12-04', marketId: 1, outletCode: 'A_SPECIAL', boxes: 40, unitPrice: 25000, amount: 1000000 },
+    ]);
+    const save = (date: string, rows: { memberId: number; qty: Record<string, number> }[]) => api.saveGrid(date, 1, rows.map(r => ({ memberId: r.memberId, packingBoxes: 0, qty: r.qty })));
+    await save('2026-12-02', [{ memberId: 1, qty: { EMART: 14, CP2: 2, A_SPECIAL: 40 } }, { memberId: 2, qty: { EMART: 5, A_SPECIAL: 20 } }]);
+    await save('2026-12-03', [{ memberId: 1, qty: { A_SPECIAL: 20 } }]);
+    await save('2026-12-09', [{ memberId: 1, qty: { EMART: 10, A_SPECIAL: 20 } }]);
+    const ids = (await api.pending()).filter(p => p.receiptDate >= '2026-12-02').map(p => p.receiptId);
+    await api.confirmBatch({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, includeIncu: false,
+      memberOptions: [{ memberId: 2, manualDeductions: [{ type: 'MANUAL', memo: '파레트', amount: 5000 }, { type: 'MANUAL', memo: '분실', amount: 3000 }] }] });
+
+    const s = await api.season('2026-12-01', '2026-12-31');
+    const col = (n: string) => s.outlets.indexOf(n);
+    const kim = s.rows.find(r => r.memberId === 1)!, park = s.rows.find(r => r.memberId === 2)!;
+    expect([kim.boxes[col('이마트')], kim.boxes[col('쿠팡2')], kim.boxes[col('A특')]]).toEqual([24, 4, 80]);
+    expect([kim.salesAmount, kim.deductionTotal, kim.payout]).toEqual([1974000, 247200, 1726800]);
+    const lb = (r: typeof kim, name: string) => r.deductions[s.deductionLabels.indexOf(name)];
+    expect([lb(kim, '선별비'), lb(kim, '화물'), lb(kim, '수수료')]).toEqual([54000, 58800, 134400]);
+    expect(lb(park, '기타')).toBe(8000);   // 기타 공제 여러 줄은 합쳐서 한 열
+    expect(s.totals.payout).toBe(kim.payout + park.payout);
+    expect(s.totals.boxes[col('A특')]).toBe(100);
+    expect((await api.season('2027-01-01', '2027-01-31')).rows).toEqual([]);   // 기간 밖
+    expect((await api.memberDetail(1, '2026-12-01', '2026-12-31')).rows[0]).toMatchObject({ receiptDate: '2026-12-02', periodTo: '2026-12-09' });
+  });
+});

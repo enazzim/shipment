@@ -30,7 +30,7 @@ public class StatementService {
 
     private record Line(long outletId, String name, String group, int qty, long boxes, long price, long amount, boolean excluded, int sort) {}
 
-    private record Head(long id, int revision, String status, int memberNo, String memberName, LocalDate receiptDate,
+    private record Head(long id, int revision, String status, int memberNo, String memberName, LocalDate periodFrom, LocalDate periodTo,
                         LocalDate settleDate, Long issuerId, long totalBoxes, long salesAmount, long deductionTotal,
                         long payout, long carryOver) {}
 
@@ -53,20 +53,20 @@ public class StatementService {
                 throw new IllegalArgumentException("확정된 정산만 한꺼번에 만들 수 있습니다: 정산 %d번(%s)은 이전 판이거나 취소되었습니다".formatted(id, d.memberName()));
             out.add(d);
         }
-        out.sort(Comparator.comparingInt(StatementData::memberNo).thenComparing(StatementData::receiptDate));
+        out.sort(Comparator.comparingInt(StatementData::memberNo).thenComparing(StatementData::periodFrom));
         return out;
     }
 
     private StatementData build(long id, Long issuerOverride, List<MasterRepository.Issuer> issuers, List<Outlet> activeOutlets) {
         Head h = jdbc.sql("""
-                SELECT s.id, s.revision, s.status, m.member_no, m.name, r.receipt_date, s.settle_date, s.issuer_id,
+                SELECT s.id, s.revision, s.status, m.member_no, m.name, COALESCE(s.period_from, r.receipt_date), COALESCE(s.period_to, r.receipt_date), s.settle_date, s.issuer_id,
                        s.total_boxes, s.sales_amount, s.deduction_total, s.payout, s.carry_over
                   FROM settlement s JOIN member m ON m.id = s.member_id JOIN receipt r ON r.id = s.receipt_id
                  WHERE s.id = :id
                 """).param("id", id)
                 .query((rs, i) -> new Head(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getInt(4), rs.getString(5),
-                        rs.getDate(6).toLocalDate(), rs.getDate(7).toLocalDate(), (Long) rs.getObject(8), rs.getLong(9),
-                        rs.getLong(10), rs.getLong(11), rs.getLong(12), rs.getLong(13)))
+                        rs.getDate(6).toLocalDate(), rs.getDate(7).toLocalDate(), rs.getDate(8).toLocalDate(), (Long) rs.getObject(9), rs.getLong(10),
+                        rs.getLong(11), rs.getLong(12), rs.getLong(13), rs.getLong(14)))
                 .optional().orElseThrow(() -> new IllegalArgumentException("정산을 찾을 수 없습니다: " + id));
 
         Long issuerId = issuerOverride != null ? issuerOverride : h.issuerId();
@@ -76,22 +76,27 @@ public class StatementService {
                 .orElseGet(() -> issuers.stream().filter(MasterRepository.Issuer::isDefault).map(MasterRepository.Issuer::name).findFirst()
                         .orElse(issuers.isEmpty() ? "" : issuers.get(0).name()));
 
-        Map<Long, Line> lines = new HashMap<>();
+        // 같은 출고처라도 주간 시세가 기간 중 바뀌었으면 시세별로 여러 줄이다
+        Map<Long, List<Line>> lines = new HashMap<>();
         jdbc.sql("SELECT outlet_grade_id, name, group_code, input_qty, boxes, unit_price, amount, commission_excluded, sort_order FROM settlement_line WHERE settlement_id = :id")
                 .param("id", id)
                 .query((rs, i) -> new Line(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getLong(5), rs.getLong(6),
                         rs.getLong(7), rs.getBoolean(8), rs.getInt(9)))
-                .list().forEach(l -> lines.put(l.outletId(), l));
+                .list().stream().sorted(Comparator.comparingInt(Line::sort)).forEach(l -> lines.computeIfAbsent(l.outletId(), k -> new ArrayList<>()).add(l));
 
         // 정산서에는 사용 중인 모든 출고처가 순서대로 나온다(없는 것은 빈칸). 그 뒤 사용을 멈춘 출고처가 이 정산에 있으면 덧붙인다.
         List<StatementData.OutletRow> rows = new ArrayList<>();
         Set<Long> shown = new HashSet<>();
         for (Outlet o : activeOutlets) {
             shown.add(o.id());
-            rows.add(row(o.name(), lines.get(o.id())));
+            List<Line> ls = lines.get(o.id());
+            if (ls == null) rows.add(row(o.name(), null));
+            else ls.forEach(l -> rows.add(row(o.name(), l)));
         }
-        lines.values().stream().filter(l -> !shown.contains(l.outletId())).sorted(Comparator.comparingInt(Line::sort))
+        lines.values().stream().flatMap(List::stream).filter(l -> !shown.contains(l.outletId())).sorted(Comparator.comparingInt(Line::sort))
                 .forEach(l -> rows.add(row(l.name(), l)));
+
+        StatementData.DayTable days = dayTable(id, activeOutlets);
 
         List<StatementData.DeductionRow> deds = jdbc.sql("SELECT type, memo, qty, unit_price, amount FROM settlement_deduction WHERE settlement_id = :id ORDER BY id")
                 .param("id", id)
@@ -109,8 +114,42 @@ public class StatementService {
             case "CANCELLED" -> "※ 취소된 정산입니다. 회원에게 보내지 마세요.";
             default -> null;
         };
-        return new StatementData(h.id(), h.revision(), h.status(), h.memberNo(), h.memberName(), h.receiptDate(), h.settleDate(),
-                issuerName, rows, h.totalBoxes(), h.salesAmount(), deds, h.deductionTotal(), h.payout(), h.carryOver() > 0, note);
+        return new StatementData(h.id(), h.revision(), h.status(), h.memberNo(), h.memberName(), h.periodFrom(), h.periodTo(), h.settleDate(),
+                issuerName, days, rows, h.totalBoxes(), h.salesAmount(), deds, h.deductionTotal(), h.payout(), h.carryOver() > 0, note);
+    }
+
+    /** 선별일별 박스 내역(환산 박스). 열은 이 정산에 나온 출고처만, 표시 순서대로 */
+    private StatementData.DayTable dayTable(long settlementId, List<Outlet> activeOutlets) {
+        record D(LocalDate day, long outletId, String name, int sort, long boxes) {}
+        List<D> all = jdbc.sql("""
+                SELECT d.day, o.id, o.name, o.sort_order, d.input_qty * o.boxes_per_unit
+                  FROM settlement_day d JOIN outlet_grade o ON o.id = d.outlet_grade_id
+                 WHERE d.settlement_id = :id ORDER BY d.day, o.sort_order
+                """).param("id", settlementId)
+                .query((rs, i) -> new D(rs.getDate(1).toLocalDate(), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getLong(5))).list();
+        if (all.isEmpty()) return StatementData.DayTable.empty();
+        // 열: 사용 중인 출고처 순서 → 그 뒤 사용을 멈춘 출고처
+        List<D> cols = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (Outlet o : activeOutlets) all.stream().filter(x -> x.outletId() == o.id() && seen.add(x.outletId())).findFirst().ifPresent(cols::add);
+        all.stream().filter(x -> seen.add(x.outletId())).sorted(Comparator.comparingInt(D::sort)).forEach(cols::add);
+        List<StatementData.DayRow> rows = new ArrayList<>();
+        for (LocalDate day : all.stream().map(D::day).distinct().sorted().toList()) {
+            List<Long> boxes = new ArrayList<>();
+            long total = 0;
+            for (D c : cols) {
+                long b = all.stream().filter(x -> x.day().equals(day) && x.outletId() == c.outletId()).mapToLong(D::boxes).sum();
+                boxes.add(b == 0 ? null : b);
+                total += b;
+            }
+            rows.add(new StatementData.DayRow(day, boxes, total));
+        }
+        List<Long> totals = new ArrayList<>();
+        for (int i = 0; i < cols.size(); i++) {
+            final int k = i;
+            totals.add(rows.stream().mapToLong(r -> r.boxes().get(k) == null ? 0 : r.boxes().get(k)).sum());
+        }
+        return new StatementData.DayTable(cols.stream().map(D::name).toList(), rows, totals, rows.stream().mapToLong(StatementData.DayRow::total).sum());
     }
 
     private static StatementData.OutletRow row(String name, Line l) {

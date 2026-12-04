@@ -7,7 +7,8 @@ export const MAX_PERIOD_DAYS = 366;
 
 export interface DetailLine { outlet: string; boxes: number | null; price: number | null; amount: number | null }
 export interface DetailRow {
-  settlementId: number; receiptDate: string; settleDate: string; revision: number; lines: DetailLine[];
+  /** receiptDate = 정산 기간의 첫 선별일, periodTo = 마지막 선별일 */
+  settlementId: number; receiptDate: string; periodTo: string; settleDate: string; revision: number; lines: DetailLine[];
   totalBoxes: number; salesAmount: number; deductionTotal: number; payout: number;
 }
 export interface Detail {
@@ -28,8 +29,10 @@ export interface ByOutlet { from: string; to: string; rows: OutletTotal[]; total
 /** 집계의 재료: 확정된 정산 한 건(줄 포함). 데모 모드가 정산 상태에서 만들어 쓴다. */
 export interface SettleFact {
   id: number; memberId: number; memberNo: number; memberName: string; memberSort: number;
-  receiptDate: string; seq: number; settleDate: string; revision: number;
+  receiptDate: string; periodTo?: string; seq: number; settleDate: string; revision: number;
   totalBoxes: number; salesAmount: number; deductionTotal: number; payout: number; sortingFee: number;
+  /** 공제 유형 이름(선별비·박스·화물·수수료·운송비·회비·인큐·전회 이월·기타) → 금액. 작기 요약이 쓴다 */
+  deductions?: Record<string, number>;
   lines: { name: string; group: OutletGroup; boxes: number; price: number; amount: number; sort: number }[];
 }
 
@@ -44,9 +47,9 @@ export function checkYear(year: number | null | undefined): number {
   return year;
 }
 
-/** 평균 시세 = (시세 × 박스)의 합 ÷ 박스 합(원 단위 반올림). 박스가 없으면 null */
+/** 평균 시세 = (시세 × 박스)의 합 ÷ 박스 합(v1.5: 원 미만 버림). 박스가 없으면 null */
 export const averagePrice = (grossPriceTimesBoxes: number, boxes: number): number | null =>
-  boxes <= 0 ? null : Math.round(grossPriceTimesBoxes / boxes);
+  boxes <= 0 ? null : Math.floor(grossPriceTimesBoxes / boxes);
 
 const inRange = (d: string, from: string, to: string) => d >= from && d <= to;
 
@@ -56,7 +59,7 @@ export function detailFrom(facts: SettleFact[], memberId: number, memberNo: numb
     .filter(f => f.memberId === memberId && inRange(f.receiptDate, from, to))
     .sort((a, b) => a.receiptDate.localeCompare(b.receiptDate) || a.seq - b.seq || a.id - b.id)
     .map(f => ({
-      settlementId: f.id, receiptDate: f.receiptDate, settleDate: f.settleDate, revision: f.revision,
+      settlementId: f.id, receiptDate: f.receiptDate, periodTo: f.periodTo ?? f.receiptDate, settleDate: f.settleDate, revision: f.revision,
       lines: [...f.lines].sort((a, b) => a.sort - b.sort).map(l => ({
         outlet: l.name, boxes: l.boxes, price: l.price, amount: l.group === 'NH_DIRECT' ? null : l.amount,   // 이마트는 금액 공란
       })),
@@ -111,6 +114,37 @@ export function byOutletFrom(facts: SettleFact[], from: string, to: string): ByO
     outlet: c.name, group: c.group, boxes: c.boxes, amount: c.group === 'NH_DIRECT' ? null : c.amount, averagePrice: averagePrice(c.gross, c.boxes),
   }));
   return { from, to, rows, totalBoxes: rows.reduce((s, r) => s + r.boxes, 0), totalAmount: rows.reduce((s, r) => s + (r.amount ?? 0), 0) };
+}
+
+// ───────────── 회원별 작기 요약(서버 ReportService.season 과 같은 규칙) ─────────────
+
+export const DEDUCTION_LABELS = ['선별비', '박스', '화물', '수수료', '운송비', '회비', '인큐', '전회 이월', '기타'];
+
+export interface SeasonRow {
+  memberId: number; memberNo: number; memberName: string; boxes: number[]; totalBoxes: number; salesAmount: number;
+  deductions: number[]; deductionTotal: number; payout: number;
+}
+export interface Season { from: string; to: string; outlets: string[]; deductionLabels: string[]; rows: SeasonRow[]; totals: SeasonRow }
+
+/** 기간(예: 작기 6개월)의 회원별 등급별 박스·판매금액·공제 항목별 금액·입금액. outlets = 표시 순서의 출고처 이름 */
+export function seasonFrom(facts: SettleFact[], outlets: string[], from: string, to: string): Season {
+  checkPeriod(from, to);
+  const mine = facts.filter(f => inRange(f.receiptDate, from, to));
+  const names = [...outlets];
+  mine.forEach(f => f.lines.forEach(l => { if (!names.includes(l.name)) names.push(l.name); }));   // 사용을 멈춘 출고처도 이 기간에 있으면 열로
+  const build = (id: number, no: number, name: string, fs: SettleFact[]): SeasonRow => {
+    const boxes = names.map(n => fs.reduce((s, f) => s + f.lines.filter(l => l.name === n).reduce((t, l) => t + l.boxes, 0), 0));
+    const deductions = DEDUCTION_LABELS.map(lb => fs.reduce((s, f) => s + (f.deductions?.[lb] ?? 0), 0));
+    return {
+      memberId: id, memberNo: no, memberName: name, boxes, totalBoxes: boxes.reduce((s, v) => s + v, 0),
+      salesAmount: fs.reduce((s, f) => s + f.salesAmount, 0), deductions,
+      deductionTotal: fs.reduce((s, f) => s + f.deductionTotal, 0), payout: fs.reduce((s, f) => s + f.payout, 0),
+    };
+  };
+  const ids = [...new Set(mine.map(f => f.memberId))];
+  const rows = ids.map(id => ({ sort: mine.find(f => f.memberId === id)!.memberSort, row: build(id, mine.find(f => f.memberId === id)!.memberNo, mine.find(f => f.memberId === id)!.memberName, mine.filter(f => f.memberId === id)) }))
+    .sort((a, b) => a.sort - b.sort || a.row.memberNo - b.row.memberNo).map(x => x.row);
+  return { from, to, outlets: names, deductionLabels: DEDUCTION_LABELS, rows, totals: build(0, 0, '합계', mine) };
 }
 
 export const MONTH_LABELS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];

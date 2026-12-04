@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { won } from '../domain/settlement';
-import { statementScale, type StatementDoc } from '../domain/statement';
+import { dayLabel, periodLabel, statementScale, type StatementDoc } from '../domain/statement';
 
 const cell = (v: number | null) => (v == null ? '' : won(v));
 
@@ -12,10 +12,21 @@ export function StatementView({ doc }: { doc: StatementDoc }) {
       <h1>정 산 서</h1>
       <div className="st-head">
         <span>{doc.memberNo}. {doc.memberName}</span>
-        <span>입고일자 {doc.receiptDate}</span>
+        <span>{periodLabel(doc)}</span>
         <span>정산일자 {doc.settleDate}</span>
       </div>
       {doc.note && <p className="st-note">{doc.note}</p>}
+      {doc.days.rows.length > 0 && (
+        <table className="day" aria-label="선별일별 박스">
+          <thead><tr><th>선별일</th>{doc.days.columns.map(c => <th key={c}>{c}</th>)}<th>합계</th></tr></thead>
+          <tbody>
+            {doc.days.rows.map(r => (
+              <tr key={r.date}><th>{dayLabel(r.date)}</th>{r.boxes.map((b, i) => <td key={i}>{cell(b)}</td>)}<td>{won(r.total)}</td></tr>
+            ))}
+            <tr className="sum"><th>박스 합계</th>{doc.days.totals.map((b, i) => <td key={i}>{won(b)}</td>)}<td>{won(doc.days.totalBoxes)}</td></tr>
+          </tbody>
+        </table>
+      )}
       <table>
         <thead><tr><th>출고처</th><th>박스</th><th>시세</th><th>금액</th><th>비고</th></tr></thead>
         <tbody>

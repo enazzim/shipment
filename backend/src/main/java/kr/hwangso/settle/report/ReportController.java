@@ -38,6 +38,18 @@ public class ReportController {
         return xlsx("판매상세_%02d_%s_%s_%s.xlsx".formatted(d.memberNo(), safe(d.memberName()), from, to), ReportXlsx.detail(d));
     }
 
+    @GetMapping("/season")
+    public ReportService.Season season(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from,
+                                       @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to) {
+        return service.season(from, to);
+    }
+
+    @GetMapping("/season.xlsx")
+    public ResponseEntity<byte[]> seasonXlsx(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from,
+                                             @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to) {
+        return xlsx("작기요약_%s_%s.xlsx".formatted(from, to), ReportXlsx.season(service.season(from, to)));
+    }
+
     @GetMapping("/yearly")
     public ReportService.Yearly yearly(@RequestParam int year, @RequestParam(defaultValue = "false") boolean includeNh) {
         return service.yearly(year, includeNh);

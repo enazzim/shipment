@@ -3,9 +3,9 @@ import { reportXlsxUrl, type Api } from '../api/client';
 import type { Member } from '../domain/types';
 import { addDays, localToday } from '../domain/date';
 import { won } from '../domain/settlement';
-import { MONTH_LABELS, type ByOutlet, type Detail, type Yearly } from '../domain/report';
+import { MONTH_LABELS, type ByOutlet, type Detail, type Season, type Yearly } from '../domain/report';
 
-type Tab = 'detail' | 'yearly' | 'outlet';
+type Tab = 'detail' | 'yearly' | 'outlet' | 'season';
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
 const cell = (v: number | null | undefined) => (v == null ? '' : won(v));
 const GROUP_LABEL: Record<string, string> = { NH_DIRECT: '농협 직접 정산', DISTRIBUTOR_SETTLED: '유통업체', MARKET_GRADE: '공판장 등급' };
@@ -22,6 +22,7 @@ export function ReportPage({ api }: { api: Api }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [yearly, setYearly] = useState<Yearly | null>(null);
   const [outlets, setOutlets] = useState<ByOutlet | null>(null);
+  const [season, setSeason] = useState<Season | null>(null);
   const [error, setError] = useState('');
   const canExport = !api.demo;
 
@@ -33,18 +34,19 @@ export function ReportPage({ api }: { api: Api }) {
     try {
       if (tab === 'detail') { if (memberId === '') { setDetail(null); return; } setDetail(await api.memberDetail(memberId, from, to)); }
       else if (tab === 'yearly') setYearly(await api.yearlySales(year, includeNh));
+      else if (tab === 'season') setSeason(await api.season(from, to));
       else setOutlets(await api.salesByOutlet(from, to));
       setError('');
     } catch (e) {
       setError(msgOf(e));
-      if (tab === 'detail') setDetail(null); else if (tab === 'yearly') setYearly(null); else setOutlets(null);
+      if (tab === 'detail') setDetail(null); else if (tab === 'yearly') setYearly(null); else if (tab === 'season') setSeason(null); else setOutlets(null);
     }
   }, [api, tab, memberId, from, to, year, includeNh]);
   useEffect(() => { void load(); }, [load]);
 
   const xlsx = tab === 'detail' ? (memberId === '' ? null : reportXlsxUrl.detail(memberId, from, to))
     : tab === 'yearly' ? reportXlsxUrl.yearly(year, includeNh)
-    : reportXlsxUrl.byOutlet(from, to);
+    : tab === 'season' ? reportXlsxUrl.season(from, to) : reportXlsxUrl.byOutlet(from, to);
 
   const periodInputs = (
     <label>선별일 <input type="date" aria-label="조회 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="조회 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>
@@ -53,7 +55,7 @@ export function ReportPage({ api }: { api: Api }) {
   return (
     <section className="report-page">
       <div className="subnav no-print" role="tablist">
-        {([['detail', '회원별 판매 상세'], ['yearly', '연간 판매액'], ['outlet', '출고처별 합계']] as const).map(([k, label]) => (
+        {([['detail', '회원별 판매 상세'], ['yearly', '연간 판매액'], ['outlet', '출고처별 합계'], ['season', '회원별 작기 요약']] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : undefined} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -75,13 +77,13 @@ export function ReportPage({ api }: { api: Api }) {
 
       {tab === 'detail' && detail && (
         <div className="report">
-          <h2>{detail.memberNo}. {detail.memberName} 판매 상세 <small>입고일 {detail.from} ~ {detail.to}</small></h2>
+          <h2>{detail.memberNo}. {detail.memberName} 판매 상세 <small>선별일 {detail.from} ~ {detail.to}</small></h2>
           <table className="form" aria-label="판매 상세">
-            <thead><tr><th>입고일</th><th>정산일</th><th>출고처</th><th>박스</th><th>시세</th><th>금액</th><th>공제</th><th>입금액</th></tr></thead>
+            <thead><tr><th>선별 기간</th><th>정산일</th><th>출고처</th><th>박스</th><th>시세</th><th>금액</th><th>공제</th><th>입금액</th></tr></thead>
             <tbody>
               {detail.rows.flatMap(r => (r.lines.length ? r.lines : [{ outlet: '', boxes: r.totalBoxes, price: null, amount: r.salesAmount }]).map((l, i) => (
                 <tr key={`${r.settlementId}-${i}`} className={i === 0 ? 'first' : undefined}>
-                  <td>{i === 0 ? r.receiptDate : ''}</td>
+                  <td>{i === 0 ? (r.receiptDate === r.periodTo ? r.receiptDate : `${r.receiptDate} ~ ${r.periodTo}`) : ''}</td>
                   <td>{i === 0 ? `${r.settleDate}${r.revision > 1 ? ` (${r.revision}판)` : ''}` : ''}</td>
                   <th>{l.outlet}</th><td className="num">{cell(l.boxes)}</td><td className="num">{cell(l.price)}</td><td className="num">{cell(l.amount)}</td>
                   <td className="num">{i === 0 ? cell(r.deductionTotal) : ''}</td><td className="num">{i === 0 ? cell(r.payout) : ''}</td>
@@ -126,6 +128,35 @@ export function ReportPage({ api }: { api: Api }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === 'season' && season && (
+        <div className="report">
+          <h2>회원별 작기 요약 <small>선별일 {season.from} ~ {season.to} · 확정된 정산만 · 박스는 환산 박스 · 판매금액은 이마트 제외</small></h2>
+          <div className="scroll-x">
+            <table className="form yearly" aria-label="회원별 작기 요약">
+              <thead><tr><th>번호</th><th>이름</th>{season.outlets.map(o => <th key={o}>{o}</th>)}<th>박스 합계</th><th>판매금액</th>{season.deductionLabels.map(l => <th key={l}>{l}</th>)}<th>공제계</th><th>입금액</th></tr></thead>
+              <tbody>
+                {season.rows.map(r => (
+                  <tr key={r.memberId}>
+                    <td>{r.memberNo}</td><th>{r.memberName}</th>
+                    {r.boxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}
+                    <td className="num">{won(r.totalBoxes)}</td><td className="num"><b>{won(r.salesAmount)}</b></td>
+                    {r.deductions.map((d, i) => <td key={i} className="num">{d ? won(d) : ''}</td>)}
+                    <td className="num">{won(r.deductionTotal)}</td><td className="num"><b>{won(r.payout)}</b></td>
+                  </tr>
+                ))}
+                {!season.rows.length && <tr><td colSpan={season.outlets.length + season.deductionLabels.length + 6} className="empty">이 기간에 확정된 정산이 없습니다</td></tr>}
+                <tr className="sum"><th colSpan={2}>합계</th>
+                  {season.totals.boxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}
+                  <td className="num">{won(season.totals.totalBoxes)}</td><td className="num">{won(season.totals.salesAmount)}</td>
+                  {season.totals.deductions.map((d, i) => <td key={i} className="num">{d ? won(d) : ''}</td>)}
+                  <td className="num">{won(season.totals.deductionTotal)}</td><td className="num">{won(season.totals.payout)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="hint">작기(예: 10월~3월 6개월)를 기간으로 지정하면 회원마다 등급별 박스, 판매금액, 선별비·화물·수수료 등 공제, 입금액을 한눈에 볼 수 있습니다. 총회 보고와 회원 확인용입니다.</p>
         </div>
       )}
 

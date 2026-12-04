@@ -45,10 +45,34 @@ public final class StatementXlsx {
             r++;
             Row h = sh.createRow(r++);
             put(h, 0, "%d. %s".formatted(d.memberNo(), d.memberName()), boldStyle);
-            put(h, 2, "입고일자 " + d.receiptDate(), boldStyle);
+            put(h, 2, d.periodLabel(), boldStyle);
             put(h, 4, "정산일자 " + d.settleDate(), boldStyle);
             if (d.note() != null) put(sh.createRow(r++), 0, d.note(), redStyle);
             r++;
+
+            // 선별일별 박스 내역(환산 박스): 선별일 · 박스 합 · 출고처별 내역
+            if (!d.days().rows().isEmpty()) {
+                r = header(sh, r, new String[]{"선별일", "박스", "출고처별 박스", "", ""}, head);
+                sh.addMergedRegion(new CellRangeAddress(r - 1, r - 1, 2, 4));
+                var cols = d.days().columns();
+                for (var day : d.days().rows()) {
+                    Row row = sh.createRow(r++);
+                    put(row, 0, day.date().toString(), label);
+                    num(row, 1, day.total(), num);
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < cols.size(); i++) {
+                        Long b = day.boxes().get(i);
+                        if (b != null) sb.append(sb.isEmpty() ? "" : " · ").append(cols.get(i)).append(' ').append(b);
+                    }
+                    put(row, 2, sb.toString(), text); put(row, 3, null, text); put(row, 4, null, text);
+                    sh.addMergedRegion(new CellRangeAddress(r - 1, r - 1, 2, 4));
+                }
+                Row ds = sh.createRow(r++);
+                put(ds, 0, "박스 합계", sumLabel); num(ds, 1, d.days().totalBoxes(), sumNum);
+                put(ds, 2, null, sumLabel); put(ds, 3, null, sumLabel); put(ds, 4, null, sumLabel);
+                sh.addMergedRegion(new CellRangeAddress(r - 1, r - 1, 2, 4));
+                r++;
+            }
 
             r = header(sh, r, new String[]{"출고처", "박스", "시세", "금액", "비고"}, head);
             for (var o : d.outlets()) {

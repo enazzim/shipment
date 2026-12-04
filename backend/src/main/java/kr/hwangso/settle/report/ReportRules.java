@@ -24,9 +24,9 @@ public final class ReportRules {
         return year;
     }
 
-    /** 평균 시세 = 시세 × 박스의 합 ÷ 박스 합(원 단위 반올림). 박스가 없으면 null */
+    /** 평균 시세 = 시세 × 박스의 합 ÷ 박스 합(v1.5: 원 미만 버림). 박스가 없으면 null */
     public static Long averagePrice(long grossPriceTimesBoxes, long boxes) {
         if (boxes <= 0) return null;
-        return BigDecimal.valueOf(grossPriceTimesBoxes).divide(BigDecimal.valueOf(boxes), 0, RoundingMode.HALF_UP).longValue();
+        return BigDecimal.valueOf(grossPriceTimesBoxes).divide(BigDecimal.valueOf(boxes), 0, RoundingMode.DOWN).longValue();
     }
 }

@@ -48,11 +48,11 @@ describe('R1 공판장별 실적', () => {
     { marketId: 1, market: '대구', grade: '상', gradeSort: 80, saleDate: '2026-11-15', boxes: 20, amount: 80000 },
     { marketId: 2, market: '서울', grade: '특', gradeSort: 50, saleDate: '2026-11-15', boxes: 50, amount: 315000 },
   ];
-  it('공판장별 합계·평균(반올림)', () => {
+  it('공판장별 합계·평균(원 미만 버림)', () => {
     const m = marketsFrom(F, '2026-11-01', '2026-11-30');
-    expect(m.rows[0]).toMatchObject({ market: '대구', boxes: 120, amount: 680000, averagePrice: 5667 });
+    expect(m.rows[0]).toMatchObject({ market: '대구', boxes: 120, amount: 680000, averagePrice: 5666 });
     expect(m.rows[0].grades.map(g => g.grade)).toEqual(['특', '상']);
-    expect([m.totalBoxes, m.totalAmount, m.averagePrice]).toEqual([170, 995000, 5853]);
+    expect([m.totalBoxes, m.totalAmount, m.averagePrice]).toEqual([170, 995000, 5852]);
   });
   it('기간 밖은 빈 결과, 잘못된 기간은 거부', () => {
     expect(marketsFrom(F, '2026-11-16', '2026-11-30')).toMatchObject({ rows: [], averagePrice: null });

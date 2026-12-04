@@ -98,7 +98,7 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
             <table className="form" aria-label="정산서 목록">
               <thead><tr>
                 <th><input type="checkbox" aria-label="정산서 전체 선택" checked={allChecked} onChange={e => setChecked(e.target.checked ? rows.map(r => r.id) : [])} /></th>
-                <th>회원</th><th>입고일</th><th>입금액</th><th>카톡 발송</th><th></th>
+                <th>회원</th><th>선별 기간</th><th>입금액</th><th>카톡 발송</th><th></th>
               </tr></thead>
               <tbody>
                 {rows.map(r => (
@@ -106,7 +106,7 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
                     <td><input type="checkbox" aria-label={`${r.memberName} 정산서 선택`} checked={checked.includes(r.id)}
                       onChange={e => setChecked(e.target.checked ? [...checked, r.id] : checked.filter(x => x !== r.id))} /></td>
                     <th><button className="link" onClick={() => { setViewId(r.id); setMsg(''); }}>{r.memberNo}. {r.memberName}</button></th>
-                    <td>{r.receiptDate}{r.revision > 1 ? ` (${r.revision}판)` : ''}</td>
+                    <td>{r.periodFrom === r.periodTo ? r.periodFrom : `${r.periodFrom} ~ ${r.periodTo}`}{r.revision > 1 ? ` (${r.revision}판)` : ''}</td>
                     <td className="num">{won(r.payout)}</td>
                     <td><input type="checkbox" aria-label={`${r.memberName} 카톡 발송`} checked={r.sent} onChange={e => void toggleSent(r, e.target.checked)} /></td>
                     <td>{canExport && (<>

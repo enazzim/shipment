@@ -15,7 +15,7 @@ import {
   LedgerStore, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
-import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type SettleFact, type Yearly } from '../domain/report';
+import { byOutletFrom, detailFrom, seasonFrom, yearlyFrom, type ByOutlet, type Detail, type Season, type SettleFact, type Yearly } from '../domain/report';
 import {
   MAX_BATCH_RECEIPTS, checkAuctionPeriod, checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar,
   reconcile, reconcileWarning, transferInfo,
@@ -117,6 +117,8 @@ export interface Api {
   setTransferred(id: number, on: boolean): Promise<void>;
   /** 조회(F7): 확정된 정산만, 입고일 기준 */
   memberDetail(memberId: number, from: string, to: string): Promise<Detail>;
+  /** 회원별 작기 요약(기간의 등급별 박스·판매금액·공제 항목별·입금액) */
+  season(from: string, to: string): Promise<Season>;
   yearlySales(year: number, includeNh: boolean): Promise<Yearly>;
   salesByOutlet(from: string, to: string): Promise<ByOutlet>;
   /** 원물 대조표: 정산 여부와 상관없이 입력된 입고 전체(선별 대기·미정산 포함). onlyIssues 면 확인이 필요한 건만 */
@@ -204,6 +206,7 @@ async function http<T>(method: string, url: string, body?: unknown): Promise<T> 
 /** 조회 엑셀 내려받기 주소(서버 연결 상태에서 <a href>) */
 export const reportXlsxUrl = {
   detail: (memberId: number, from: string, to: string) => '/api/reports/member-detail.xlsx' + q({ memberId, from, to }),
+  season: (from: string, to: string) => '/api/reports/season.xlsx' + q({ from, to }),
   yearly: (year: number, includeNh: boolean) => '/api/reports/yearly.xlsx' + q({ year, includeNh }),
   byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
 };
@@ -290,6 +293,7 @@ export const serverApi: Api = {
   setSent: async (id, on) => { await http(on ? 'POST' : 'DELETE', `/api/settlements/${id}/sent`); },
   setTransferred: async (id, on) => { await http(on ? 'POST' : 'DELETE', `/api/settlements/${id}/transferred`); },
   memberDetail: (memberId, from, to) => http('GET', '/api/reports/member-detail' + q({ memberId, from, to })),
+  season: (from, to) => http('GET', '/api/reports/season' + q({ from, to })),
   yearlySales: (year, includeNh) => http('GET', '/api/reports/yearly' + q({ year, includeNh })),
   salesByOutlet: (from, to) => http('GET', '/api/reports/by-outlet' + q({ from, to })),
   authStatus: () => http('GET', '/api/auth/status'),
@@ -774,7 +778,8 @@ export function demoApi(): Api {
   const demoFacts = (): SettleFact[] => settlements.filter(s => s.status === 'CONFIRMED').map(s => {
     const m = MEMBERS.find(x => x.id === s.memberId)!;
     return {
-      id: s.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, memberSort: m.sortOrder, receiptDate: s.periodFrom, seq: 1,
+      id: s.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, memberSort: m.sortOrder, receiptDate: s.periodFrom, periodTo: s.periodTo, seq: 1,
+      deductions: s.doc.deductions.reduce<Record<string, number>>((acc, d) => { acc[d.label] = (acc[d.label] ?? 0) + (d.amount ?? 0); return acc; }, {}),   // 같은 이름(기타 여러 줄)은 합친다
       settleDate: s.settleDate, revision: s.revision, totalBoxes: s.doc.totalBoxes, salesAmount: s.doc.salesAmount,
       deductionTotal: s.doc.deductionTotal, payout: s.payout, sortingFee: s.doc.deductions.find(d => d.label === '선별비')?.amount ?? 0,
       lines: s.doc.outlets.filter(o => o.boxes != null).map((o, i) => ({
@@ -1101,6 +1106,7 @@ export function demoApi(): Api {
       if (!m) throw new Error(`회원을 찾을 수 없습니다: ${memberId}`);
       return detailFrom(demoFacts(), m.id, m.memberNo, m.name, from, to);
     },
+    season: async (from, to) => seasonFrom(demoFacts(), OUTLETS.filter(o => o.active).map(o => o.name), from, to),
     yearlySales: async (year, includeNh) => yearlyFrom(demoFacts(), year, includeNh),
     salesByOutlet: async (from, to) => byOutletFrom(demoFacts(), from, to),
     authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
