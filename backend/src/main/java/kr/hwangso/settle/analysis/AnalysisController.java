@@ -35,14 +35,14 @@ public class AnalysisController {
 
     @GetMapping("/incu")
     public AnalysisService.IncuCompare incu(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from, @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to,
-                                            @RequestParam(required = false) Integer lag, @RequestParam(required = false) Double tolerance) {
-        return service.incuCompare(from, to, lag, tolerance);
+                                            @RequestParam(required = false) Integer lag) {
+        return service.incuCompare(from, to, lag);
     }
 
     @GetMapping("/incu.xlsx")
     public ResponseEntity<byte[]> incuXlsx(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from, @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to,
-                                           @RequestParam(required = false) Integer lag, @RequestParam(required = false) Double tolerance) {
-        return xlsx("인큐대비출하_%s_%s.xlsx".formatted(from, to), AnalysisXlsx.incu(service.incuCompare(from, to, lag, tolerance)));
+                                           @RequestParam(required = false) Integer lag) {
+        return xlsx("인큐대비출하_%s_%s.xlsx".formatted(from, to), AnalysisXlsx.incu(service.incuCompare(from, to, lag)));
     }
 
     @GetMapping("/grade-ratio")

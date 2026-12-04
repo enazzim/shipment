@@ -53,21 +53,14 @@ class AnalysisRulesTest {
     }
 
     @Test
-    void lossAndTolerance() {
+    void lossRate() {
         assertEquals(10.0, AnalysisRules.lossPct(1000, 900));
         assertEquals(-5.0, AnalysisRules.lossPct(1000, 1050), "실제가 더 많으면 음수");
         assertNull(AnalysisRules.lossPct(0, 10));
-        assertFalse(AnalysisRules.exceeded(1000, 900, 0.10), "정확히 10% 는 허용");
-        assertTrue(AnalysisRules.exceeded(1000, 899, 0.10));
-        assertFalse(AnalysisRules.exceeded(0, 0, 0.10));
-        assertFalse(AnalysisRules.exceeded(300, 1000, 0.10));
     }
 
     @Test
     void parameterChecks() {
-        assertEquals(0.1, AnalysisRules.checkTolerance(0.1));
-        assertTrue(msg(() -> AnalysisRules.checkTolerance(1.5)).contains("허용률"));
-        assertTrue(msg(() -> AnalysisRules.checkTolerance(null)).contains("허용률"));
         assertEquals(10, AnalysisRules.checkLag(10));
         assertTrue(msg(() -> AnalysisRules.checkLag(61)).contains("시차"));
         assertTrue(msg(() -> AnalysisRules.checkLag(-1)).contains("시차"));

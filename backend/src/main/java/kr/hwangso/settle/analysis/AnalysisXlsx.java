@@ -103,11 +103,11 @@ public final class AnalysisXlsx {
     public static byte[] incu(AnalysisService.IncuCompare c) {
         List<Object[]> rows = new ArrayList<>();
         for (var r : c.rows())
-            rows.add(new Object[]{r.memberNo(), r.memberName(), r.issuedUnits(), r.expectedBoxes(), r.actualBoxes(), r.diff(), r.lossPct(), r.exceeded() ? "허용률 초과" : ""});
-        rows.add(new Object[]{"", "합계", null, c.totalExpected(), c.totalActual(), c.totalActual() - c.totalExpected(), c.totalLossPct(), c.exceededCount() + "명 초과"});
+            rows.add(new Object[]{r.memberNo(), r.memberName(), r.issuedUnits(), r.expectedBoxes(), r.actualBoxes(), r.diff(), r.lossPct()});
+        rows.add(new Object[]{"", "합계", null, c.totalExpected(), c.totalActual(), c.totalActual() - c.totalExpected(), c.totalLossPct()});
         return table("인큐 대비 출하", "인큐 출고 대비 출하",
-                "출고 %s ~ %s · 출하 %s ~ %s (시차 %d일) · 허용 손실률 %s%%".formatted(c.from(), c.to(), c.shipFrom(), c.shipTo(), c.lagDays(), trim(c.tolerance() * 100)),
-                List.of("번호", "이름", "인큐 출고(단위)", "예상 박스", "선별 박스", "차이", "손실률(%)", "판정"), rows, true);
+                "출고 %s ~ %s · 출하 %s ~ %s (시차 %d일)".formatted(c.from(), c.to(), c.shipFrom(), c.shipTo(), c.lagDays()),
+                List.of("번호", "이름", "인큐 출고(단위)", "예상 박스", "선별 박스", "차이", "손실률(%)"), rows, true);
     }
 
     public static byte[] gradeRatio(AnalysisService.GradeRatio g, boolean byAmount, boolean withRank) {

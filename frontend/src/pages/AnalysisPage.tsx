@@ -17,7 +17,6 @@ export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesM
   const [from, setFrom] = useState(addDays(localToday(), -30));
   const [to, setTo] = useState(localToday());
   const [lag, setLag] = useState('');
-  const [tol, setTol] = useState('');
   const [span, setSpan] = useState<Span>('MONTH');
   const [date, setDate] = useState(localToday());
   const [byAmount, setByAmount] = useState(false);
@@ -28,23 +27,22 @@ export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesM
   const [error, setError] = useState('');
   const canExport = !api.demo;
   const lagN = lag.trim() === '' ? undefined : Number(lag);
-  const tolN = tol.trim() === '' ? undefined : Number(tol) / 100;
 
   const load = useCallback(async () => {
     try {
       if (tab === 'markets') setMarkets(await api.analysisMarkets(from, to));
-      else if (tab === 'incu') setIncu(await api.analysisIncu(from, to, lagN, tolN));
+      else if (tab === 'incu') setIncu(await api.analysisIncu(from, to, lagN));
       else setRatio(await api.analysisGradeRatio(span, date));
       setError('');
     } catch (e) {
       setError(msgOf(e));
       if (tab === 'markets') setMarkets(null); else if (tab === 'incu') setIncu(null); else setRatio(null);
     }
-  }, [api, tab, from, to, lagN, tolN, span, date]);
+  }, [api, tab, from, to, lagN, span, date]);
   useEffect(() => { void load(); }, [load]);
 
   const xlsx = tab === 'markets' ? analysisXlsxUrl.markets(from, to)
-    : tab === 'incu' ? analysisXlsxUrl.incu(from, to, lagN, tolN) : analysisXlsxUrl.gradeRatio(span, date, byAmount, withRank);
+    : tab === 'incu' ? analysisXlsxUrl.incu(from, to, lagN) : analysisXlsxUrl.gradeRatio(span, date, byAmount, withRank);
 
   return (
     <section className="analysis-page">
@@ -59,7 +57,6 @@ export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesM
           <input type="date" aria-label="분석 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="분석 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>}
         {tab === 'incu' && <>
           <label>시차(일) <input type="number" aria-label="시차" min={0} max={60} value={lag} placeholder="설정값" onChange={e => setLag(e.target.value)} style={{ width: '5rem' }} /></label>
-          <label>허용 손실률(%) <input type="number" aria-label="허용률" min={0} max={100} step={0.5} value={tol} placeholder="설정값" onChange={e => setTol(e.target.value)} style={{ width: '5rem' }} /></label>
         </>}
         {tab === 'ratio' && <>
           <label>구분 <select aria-label="분석 구분" value={span} onChange={e => setSpan(e.target.value as Span)}>
@@ -95,20 +92,20 @@ export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesM
       {tab === 'incu' && incu && (
         <div className="report">
           <h2>인큐 출고 대비 출하 <small>출고 {incu.from} ~ {incu.to} · 출하 {incu.shipFrom} ~ {incu.shipTo}</small></h2>
-          <p className="hint">시차 {incu.lagDays}일 · 허용 손실률 {Math.round(incu.tolerance * 1000) / 10}%. 예상 박스 = 출고 수량 × 품목 예상 박스(3,000매 = 150, 4,000매 = 200). 실제 = 출하 기간 같은 회원의 <b>선별 환산 박스</b>.</p>
+          <p className="hint">시차 {incu.lagDays}일. 허용률·경고 없이 회원별 차이만 보여 줍니다. 예상 박스 = 출고 수량 × 품목 예상 박스(3,000매 = 150, 4,000매 = 200). 실제 = 출하 기간 같은 회원의 <b>선별 환산 박스</b>.</p>
           <table className="form" aria-label="인큐 대비 출하">
-            <thead><tr><th>번호</th><th>이름</th><th>인큐 출고</th><th>예상 박스</th><th>선별 박스</th><th>차이</th><th>손실률</th><th>판정</th></tr></thead>
+            <thead><tr><th>번호</th><th>이름</th><th>인큐 출고</th><th>예상 박스</th><th>선별 박스</th><th>차이</th><th>손실률</th><th>비고</th></tr></thead>
             <tbody>
               {incu.rows.map(r => (
-                <tr key={r.memberId} className={r.exceeded ? 'warnrow' : undefined}>
+                <tr key={r.memberId}>
                   <td>{r.memberNo}</td><th>{r.memberName}{r.withdrawn ? ' (탈퇴)' : ''}</th><td className="num">{won(r.issuedUnits)}</td><td className="num">{won(r.expectedBoxes)}</td>
                   <td className="num">{won(r.actualBoxes)}</td><td className="num">{r.expectedBoxes ? signed(r.diff) : ''}</td><td className="num">{pctText(r.lossPct)}</td>
-                  <td>{r.exceeded ? <b className="bad">허용률 초과</b> : r.expectedBoxes ? '정상' : '인큐 출고 없음'}</td>
+                  <td>{r.expectedBoxes ? '' : '인큐 출고 없음'}</td>
                 </tr>
               ))}
               {!incu.rows.length && <tr><td colSpan={8} className="empty">이 기간에 인큐 출고도 선별도 없습니다</td></tr>}
               <tr className="sum"><th colSpan={3}>합계(인큐 출고 회원)</th><td className="num">{won(incu.totalExpected)}</td><td className="num">{won(incu.totalActual)}</td>
-                <td className="num">{signed(incu.totalActual - incu.totalExpected)}</td><td className="num">{pctText(incu.totalLossPct)}</td><td>{incu.exceededCount}명 초과</td></tr>
+                <td className="num">{signed(incu.totalActual - incu.totalExpected)}</td><td className="num">{pctText(incu.totalLossPct)}</td><td /></tr>
             </tbody>
           </table>
         </div>

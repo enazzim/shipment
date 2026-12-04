@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { exceeded, gradeRatioFrom, incuCompareFrom, lossPct, marketsFrom, pct, rangeOf, checkLag, checkTolerance, type OutletCol } from './analysis';
+import { gradeRatioFrom, incuCompareFrom, lossPct, marketsFrom, pct, rangeOf, checkLag, type OutletCol } from './analysis';
 import type { SettleFact } from './report';
 
 const msg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
 
-describe('기간·비율·허용률(서버 AnalysisRules 와 같음)', () => {
+describe('기간·비율·손실률(서버 AnalysisRules 와 같음)', () => {
   it('주는 화요일 시작', () => {
     expect(rangeOf('WEEK', '2026-11-22', 7)).toEqual({ from: '2026-11-17', to: '2026-11-23' });
     expect(rangeOf('WEEK', '2026-11-17', 7).from).toBe('2026-11-17');
@@ -25,20 +25,14 @@ describe('기간·비율·허용률(서버 AnalysisRules 와 같음)', () => {
     expect([pct(1, 3), pct(2, 3), pct(1, 8), pct(1, 1000)]).toEqual([33.3, 66.7, 12.5, 0.1]);
     expect(pct(5, 0)).toBeNull();
   });
-  it('손실률과 허용률(경계는 허용)', () => {
+  it('손실률', () => {
     expect(lossPct(1000, 900)).toBe(10);
     expect(lossPct(1000, 1050)).toBe(-5);
     expect(lossPct(0, 10)).toBeNull();
-    expect(exceeded(1000, 900, 0.1)).toBe(false);
-    expect(exceeded(1000, 899, 0.1)).toBe(true);
-    expect(exceeded(0, 0, 0.1)).toBe(false);
-    expect(exceeded(300, 1000, 0.1)).toBe(false);
   });
-  it('시차·허용률 범위', () => {
+  it('시차 범위', () => {
     expect(checkLag(10)).toBe(10);
     expect(msg(() => checkLag(61))).toContain('시차');
-    expect(checkTolerance(0.1)).toBe(0.1);
-    expect(msg(() => checkTolerance(2))).toContain('허용률');
   });
 });
 
@@ -67,21 +61,20 @@ describe('R2 인큐 출고 대비 출하', () => {
     { memberId: 1, date: '2026-11-12', boxes: 300 }, { memberId: 1, date: '2026-11-14', boxes: 240 },
     { memberId: 2, date: '2026-11-13', boxes: 210 }, { memberId: 3, date: '2026-11-13', boxes: 100 },
   ];
-  const c = incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 10, 0.1);
-  it('시차만큼 뒤 기간의 입고와 비교, 경계(10%)는 허용', () => {
+  const c = incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 10);
+  it('시차만큼 뒤 기간의 입고와 비교, 회원별 차이만 낸다(허용률·경고 없음)', () => {
     expect([c.shipFrom, c.shipTo]).toEqual(['2026-11-11', '2026-11-15']);
-    expect(c.rows[0]).toMatchObject({ expectedBoxes: 600, actualBoxes: 540, diff: -60, lossPct: 10, exceeded: false });
-    expect(c.rows[1]).toMatchObject({ expectedBoxes: 400, actualBoxes: 210, lossPct: 47.5, exceeded: true });
+    expect(c.rows[0]).toMatchObject({ expectedBoxes: 600, actualBoxes: 540, diff: -60, lossPct: 10 });
+    expect(c.rows[1]).toMatchObject({ expectedBoxes: 400, actualBoxes: 210, lossPct: 47.5 });
   });
-  it('인큐 안 가져간 회원은 판정 없음·합계 제외', () => {
-    expect(c.rows[2]).toMatchObject({ expectedBoxes: 0, actualBoxes: 100, lossPct: null, exceeded: false });
-    expect([c.totalExpected, c.totalActual, c.totalLossPct, c.exceededCount]).toEqual([1000, 750, 25, 1]);
+  it('인큐 안 가져간 회원은 손실률 없음·합계 제외', () => {
+    expect(c.rows[2]).toMatchObject({ expectedBoxes: 0, actualBoxes: 100, lossPct: null });
+    expect([c.totalExpected, c.totalActual, c.totalLossPct]).toEqual([1000, 750, 25]);
   });
-  it('허용률·시차를 바꾸면 결과가 바뀜', () => {
-    expect(incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 10, 0.05).exceededCount).toBe(2);
-    const z = incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 0, 0.1);
+  it('시차를 바꾸면 결과가 바뀜', () => {
+    const z = incuCompareFrom(MEMBERS, ISSUES, RECEIPTS, '2026-11-01', '2026-11-05', 0);
     expect(z.rows.length).toBe(2);
-    expect(z.rows.every(r => r.actualBoxes === 0 && r.exceeded)).toBe(true);
+    expect(z.rows.every(r => r.actualBoxes === 0 && r.lossPct === 100)).toBe(true);
   });
 });
 

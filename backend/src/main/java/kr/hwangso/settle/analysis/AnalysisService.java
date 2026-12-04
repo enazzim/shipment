@@ -58,16 +58,15 @@ public class AnalysisService {
     // ───────────────────────── R2 인큐 출고 대비 출하 ─────────────────────────
 
     public record IncuRow(long memberId, int memberNo, String memberName, boolean withdrawn, long issuedUnits, long expectedBoxes,
-                          long actualBoxes, long diff, Double lossPct, boolean exceeded) {}
+                          long actualBoxes, long diff, Double lossPct) {}
 
-    public record IncuCompare(LocalDate from, LocalDate to, LocalDate shipFrom, LocalDate shipTo, int lagDays, double tolerance,
-                              List<IncuRow> rows, long totalExpected, long totalActual, Double totalLossPct, long exceededCount) {}
+    public record IncuCompare(LocalDate from, LocalDate to, LocalDate shipFrom, LocalDate shipTo, int lagDays,
+                              List<IncuRow> rows, long totalExpected, long totalActual, Double totalLossPct) {}
 
-    /** 출고일이 [from, to] 인 인큐의 예상 박스를, 입고일이 [from+시차, to+시차] 인 실제 박스와 비교한다. 시차·허용률을 비우면 설정값(기본 10일·10%) */
-    public IncuCompare incuCompare(LocalDate from, LocalDate to, Integer lag, Double tolerance) {
+    /** 출고일이 [from, to] 인 인큐의 예상 박스를, 선별일이 [from+시차, to+시차] 인 실제 박스와 비교한다. 시차를 비우면 설정값(기본 10일). 허용률·경고 없이 회원별 차이만 낸다(v1.6) */
+    public IncuCompare incuCompare(LocalDate from, LocalDate to, Integer lag) {
         ReportRules.checkPeriod(from, to);
         int lagDays = AnalysisRules.checkLag(lag != null ? lag : Integer.parseInt(master.setting("incu.lag.days", "10")));
-        double tol = AnalysisRules.checkTolerance(tolerance != null ? tolerance : Double.parseDouble(master.setting("incu.loss.tolerance", "0.10")));
         LocalDate shipFrom = from.plusDays(lagDays), shipTo = to.plusDays(lagDays);
 
         Map<Long, long[]> expected = new HashMap<>();   // memberId → {출고 단위, 예상 박스}
@@ -92,14 +91,13 @@ public class AnalysisService {
             long a = actual.getOrDefault(id, 0L);
             if (e[0] == 0 && a == 0) return 0;     // 출고도 입고도 없는 회원은 표에서 뺀다
             rows.add(new IncuRow(id, rs.getInt(2), rs.getString(3), rs.getBoolean(4), e[0], e[1], a, a - e[1],
-                    AnalysisRules.lossPct(e[1], a), AnalysisRules.exceeded(e[1], a, tol)));
+                    AnalysisRules.lossPct(e[1], a)));
             return 0;
         }).list();
         // 인큐를 안 가져간 회원의 입고는 비교 대상이 아니므로 합계는 출고가 있는 회원만
         long te = rows.stream().filter(r -> r.expectedBoxes() > 0).mapToLong(IncuRow::expectedBoxes).sum();
         long ta = rows.stream().filter(r -> r.expectedBoxes() > 0).mapToLong(IncuRow::actualBoxes).sum();
-        return new IncuCompare(from, to, shipFrom, shipTo, lagDays, tol, rows, te, ta, AnalysisRules.lossPct(te, ta),
-                rows.stream().filter(IncuRow::exceeded).count());
+        return new IncuCompare(from, to, shipFrom, shipTo, lagDays, rows, te, ta, AnalysisRules.lossPct(te, ta));
     }
 
     // ───────────────────────── R3 등급 비율 ─────────────────────────

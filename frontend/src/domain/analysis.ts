@@ -15,11 +15,11 @@ export interface Markets { from: string; to: string; rows: MarketRow[]; totalBox
 
 export interface IncuRow {
   memberId: number; memberNo: number; memberName: string; withdrawn: boolean; issuedUnits: number; expectedBoxes: number;
-  actualBoxes: number; diff: number; lossPct: number | null; exceeded: boolean;
+  actualBoxes: number; diff: number; lossPct: number | null;
 }
 export interface IncuCompare {
-  from: string; to: string; shipFrom: string; shipTo: string; lagDays: number; tolerance: number;
-  rows: IncuRow[]; totalExpected: number; totalActual: number; totalLossPct: number | null; exceededCount: number;
+  from: string; to: string; shipFrom: string; shipTo: string; lagDays: number;
+  rows: IncuRow[]; totalExpected: number; totalActual: number; totalLossPct: number | null;
 }
 
 export interface GradeCol { code: string; name: string; group: OutletGroup }
@@ -56,15 +56,6 @@ export function pct(part: number, total: number): number | null {
 
 export const lossPct = (expected: number, actual: number) => pct(expected - actual, expected);
 
-/** 손실이 허용률을 넘었는지(정확히 허용률만큼은 허용) */
-export const exceeded = (expected: number, actual: number, tolerance: number) =>
-  expected > 0 && (expected - actual) * 1000 > expected * Math.round(tolerance * 1000);
-
-export function checkTolerance(t: number | null | undefined): number {
-  if (t == null || Number.isNaN(t) || t < 0 || t > 1) throw new Error('허용률은 0 ~ 100% 사이로 입력해 주세요');
-  return t;
-}
-
 export function checkLag(lag: number | null | undefined): number {
   if (lag == null || !Number.isInteger(lag) || lag < 0 || lag > 60) throw new Error('시차는 0 ~ 60일 사이로 입력해 주세요');
   return lag;
@@ -99,9 +90,9 @@ export interface IssueFact { memberId: number; issueDate: string; units: number;
 /** boxes = 선별 환산 박스 */
 export interface ReceiptFact { memberId: number; date: string; boxes: number }
 
-export function incuCompareFrom(members: MemberRef[], issues: IssueFact[], receipts: ReceiptFact[], from: string, to: string, lag: number, tolerance: number): IncuCompare {
+export function incuCompareFrom(members: MemberRef[], issues: IssueFact[], receipts: ReceiptFact[], from: string, to: string, lag: number): IncuCompare {
   checkPeriod(from, to);
-  const lagDays = checkLag(lag), tol = checkTolerance(tolerance);
+  const lagDays = checkLag(lag);
   const shipFrom = addDays(from, lagDays), shipTo = addDays(to, lagDays);
   const rows: IncuRow[] = [];
   for (const m of [...members].sort((a, b) => a.sortOrder - b.sortOrder || a.memberNo - b.memberNo || a.id - b.id)) {
@@ -111,11 +102,11 @@ export function incuCompareFrom(members: MemberRef[], issues: IssueFact[], recei
     const actual = inShip.reduce((s, r) => s + r.boxes, 0);
     if (units === 0 && actual === 0) continue;
     rows.push({ memberId: m.id, memberNo: m.memberNo, memberName: m.name, withdrawn: m.status === 'WITHDRAWN', issuedUnits: units, expectedBoxes: expected,
-      actualBoxes: actual, diff: actual - expected, lossPct: lossPct(expected, actual), exceeded: exceeded(expected, actual, tol) });
+      actualBoxes: actual, diff: actual - expected, lossPct: lossPct(expected, actual) });
   }
   const withInc = rows.filter(r => r.expectedBoxes > 0);
   const te = withInc.reduce((s, r) => s + r.expectedBoxes, 0), ta = withInc.reduce((s, r) => s + r.actualBoxes, 0);
-  return { from, to, shipFrom, shipTo, lagDays, tolerance: tol, rows, totalExpected: te, totalActual: ta, totalLossPct: lossPct(te, ta), exceededCount: rows.filter(r => r.exceeded).length };
+  return { from, to, shipFrom, shipTo, lagDays, rows, totalExpected: te, totalActual: ta, totalLossPct: lossPct(te, ta) };
 }
 
 // ───── R3 등급 비율 ─────

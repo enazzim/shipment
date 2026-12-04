@@ -162,9 +162,9 @@ export interface Api {
   ledgerPayTransport(month: string, transporter: string, paidAt?: string, accountId?: number): Promise<void>;
   ledgerCancelTransport(id: number): Promise<void>;
   ledgerSummary(date: string, accountId?: number): Promise<LedgerSummary>;
-  /** 분석(F9): 공판장별 실적, 인큐 출고 대비 출하, 등급 비율. 시차·허용률을 비우면 설정값(10일·10%) */
+  /** 분석(F9): 공판장별 실적, 인큐 출고 대비 출하, 등급 비율. 시차를 비우면 설정값(10일) */
   analysisMarkets(from: string, to: string): Promise<Markets>;
-  analysisIncu(from: string, to: string, lag?: number, tolerance?: number): Promise<IncuCompare>;
+  analysisIncu(from: string, to: string, lag?: number): Promise<IncuCompare>;
   analysisGradeRatio(span: Span, date: string): Promise<GradeRatio>;
   /** 인큐 자재(F8): 품목·단가, 매입, 업체 결제, 회원 출고, 실사, 미수금·미지급금 */
   incuOverview(): Promise<IncuOverview>;
@@ -255,7 +255,7 @@ export const ledgerXlsxUrl = {
 /** 분석 엑셀 내려받기 주소 */
 export const analysisXlsxUrl = {
   markets: (from: string, to: string) => '/api/analysis/markets.xlsx' + q({ from, to }),
-  incu: (from: string, to: string, lag?: number, tolerance?: number) => '/api/analysis/incu.xlsx' + q({ from, to, ...(lag != null ? { lag } : {}), ...(tolerance != null ? { tolerance } : {}) }),
+  incu: (from: string, to: string, lag?: number) => '/api/analysis/incu.xlsx' + q({ from, to, ...(lag != null ? { lag } : {}) }),
   gradeRatio: (span: Span, date: string, byAmount: boolean, withRank: boolean) => '/api/analysis/grade-ratio.xlsx' + q({ span, date, byAmount, withRank }),
 };
 
@@ -365,7 +365,7 @@ export const serverApi: Api = {
   ledgerCancelTransport: id => http('DELETE', `/api/ledger/transport/${id}`),
   ledgerSummary: (date, accountId) => http('GET', '/api/ledger/summary' + q({ date, ...(accountId ? { accountId } : {}) })),
   analysisMarkets: (from, to) => http('GET', '/api/analysis/markets' + q({ from, to })),
-  analysisIncu: (from, to, lag, tolerance) => http('GET', '/api/analysis/incu' + q({ from, to, ...(lag != null ? { lag } : {}), ...(tolerance != null ? { tolerance } : {}) })),
+  analysisIncu: (from, to, lag) => http('GET', '/api/analysis/incu' + q({ from, to, ...(lag != null ? { lag } : {}) })),
   analysisGradeRatio: (span, date) => http('GET', '/api/analysis/grade-ratio' + q({ span, date })),
   incuOverview: () => http('GET', '/api/incu/overview'),
   incuCreateItem: async input => (await http<{ id: number }>('POST', '/api/incu/items', input)).id,
@@ -1205,11 +1205,11 @@ export function demoApi(): Api {
       return { marketId: a.marketId, market: MARKETS.find(m => m.id === a.marketId)?.name ?? '', grade: o?.name ?? a.outletCode, gradeSort: o?.sortOrder ?? 0,
         saleDate: a.saleDate, boxes: a.boxes, amount: a.amount };
     }), from, to),
-    analysisIncu: async (from, to, lag, tolerance) => {
+    analysisIncu: async (from, to, lag) => {
       const items = incu.listItems();
       return incuCompareFrom(MEMBERS, incu.listIssues().map(i => ({ memberId: i.memberId, issueDate: i.issueDate, units: i.qty, expectedPerUnit: items.find(x => x.id === i.itemId)?.expectedBoxes ?? 0 })),
         receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0) })),
-        from, to, lag ?? 10, tolerance ?? 0.1);
+        from, to, lag ?? 10);
     },
     analysisGradeRatio: async (span, date) => gradeRatioFrom(demoFacts(), OUTLETS, span, date, 7),
     incuOverview: async () => incu.overview(),

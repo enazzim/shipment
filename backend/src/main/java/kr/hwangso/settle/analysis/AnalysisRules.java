@@ -7,7 +7,7 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Set;
 
-/** 분석(F9)의 기간 계산·비율·허용률 판정. DB 없이 시험할 수 있고, 데모 화면(domain/analysis.ts)이 같은 규칙을 쓴다. */
+/** 분석(F9)의 기간 계산·비율·손실률 계산. DB 없이 시험할 수 있고, 데모 화면(domain/analysis.ts)이 같은 규칙을 쓴다. */
 public final class AnalysisRules {
 
     private AnalysisRules() {}
@@ -49,17 +49,6 @@ public final class AnalysisRules {
     /** 손실률(%) = (예상 − 실제) ÷ 예상. 예상이 0 이하이면 null. 실제가 더 많으면 음수 */
     public static Double lossPct(long expected, long actual) {
         return pct(expected - actual, expected);
-    }
-
-    /** 손실이 허용률(예: 0.10)을 넘었는지. 경계값(정확히 10%)은 허용 */
-    public static boolean exceeded(long expected, long actual, double tolerance) {
-        if (expected <= 0) return false;
-        return BigDecimal.valueOf(expected - actual).compareTo(BigDecimal.valueOf(expected).multiply(BigDecimal.valueOf(tolerance))) > 0;
-    }
-
-    public static double checkTolerance(Double t) {
-        if (t == null || t.isNaN() || t < 0 || t > 1) throw new IllegalArgumentException("허용률은 0 ~ 100% 사이로 입력해 주세요");
-        return t;
     }
 
     public static int checkLag(Integer lag) {
