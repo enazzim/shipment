@@ -57,7 +57,7 @@ export function validateDraft(d: MemberDraft): string | null {
   return null;
 }
 
-/** 탈퇴 전에 정리할 항목(미수금·이월·미정산 입고·미차감 회비)이 하나도 없는지 */
+/** 탈퇴 전에 정리할 항목(미수금·이월·미정산 선별·미차감 회비)이 하나도 없는지 */
 export function withdrawIsClean(c: WithdrawCheck): boolean {
   return c.unpaidIncu === 0 && c.pendingCarryOver === 0 && c.openReceipts === 0 && c.unpaidFeeMonths === 0;
 }

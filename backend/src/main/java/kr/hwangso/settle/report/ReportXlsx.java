@@ -173,7 +173,7 @@ public final class ReportXlsx {
     public static byte[] yearly(ReportService.Yearly y) {
         try (Book b = new Book("연간 판매액")) {
             b.title("회원별 연간 판매액 — %d년".formatted(y.year()), 16);
-            b.note("입고일 기준 · 확정된 정산만 · 이마트(농협 직접 정산)는 판매액에서 제외" + (y.includeNh() ? " · 박스에는 이마트 포함" : " · 박스에서도 이마트 제외"));
+            b.note("선별일 기준 · 확정된 정산만 · 이마트(농협 직접 정산)는 판매액에서 제외" + (y.includeNh() ? " · 박스에는 이마트 포함" : " · 박스에서도 이마트 제외"));
             b.blank();
             // 월별 판매액 표
             String[] h1 = new String[16];
@@ -220,7 +220,7 @@ public final class ReportXlsx {
     public static byte[] byOutlet(ReportService.ByOutlet o) {
         try (Book b = new Book("출고처별 합계")) {
             b.title("출고처별 합계", 5);
-            b.note("입고일 %s ~ %s · 확정된 정산만 · 이마트는 금액 없음".formatted(o.from(), o.to()));
+            b.note("선별일 %s ~ %s · 확정된 정산만 · 이마트는 금액 없음".formatted(o.from(), o.to()));
             b.blank();
             b.header("출고처", "박스", "평균 시세", "금액", "구분");
             for (var r : o.rows()) {

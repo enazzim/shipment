@@ -26,20 +26,20 @@ describe('정산일(서버 SettlementRules 와 같음)', () => {
 });
 
 describe('직접 입력 시세·수수료 제외·수기 공제', () => {
-  it('시세는 이 입고의 출고처만, 1 ~ 10,000,000', () => {
+  it('시세는 이 선별의 출고처만, 1 ~ 10,000,000', () => {
     expect(msg(() => checkOverrides({ EMART: 19000, CP2: 1, SPECIAL: 10_000_000 }, OUT))).toBe('');
     expect(msg(() => checkOverrides(undefined, OUT))).toBe('');
     expect(msg(() => checkOverrides({ CP2: 0 }, OUT))).toContain('쿠팡2');
     expect(msg(() => checkOverrides({ CP2: -1 }, OUT))).toContain('1원 이상');
     expect(msg(() => checkOverrides({ CP2: 1.5 }, OUT))).not.toBe('');
     expect(msg(() => checkOverrides({ CP2: 10_000_001 }, OUT))).toContain('10,000,000');
-    expect(msg(() => checkOverrides({ NOPE: 1000 }, OUT))).toContain('이 입고에 없는');
+    expect(msg(() => checkOverrides({ NOPE: 1000 }, OUT))).toContain('이 선별에 없는');
   });
 
   it('수수료 제외는 공판장 등급에만', () => {
     expect(msg(() => checkExclusions(['SPECIAL'], OUT))).toBe('');
     expect(msg(() => checkExclusions(['EMART'], OUT))).toContain('공판장 등급이 아니라');
-    expect(msg(() => checkExclusions(['NOPE'], OUT))).toContain('이 입고에 없는');
+    expect(msg(() => checkExclusions(['NOPE'], OUT))).toContain('이 선별에 없는');
   });
 
   it('수기 공제: 수기 유형만, 사유 필수, 1 ~ 100,000,000, 10건 이내', () => {

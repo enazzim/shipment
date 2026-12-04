@@ -36,12 +36,12 @@ public final class SettlementRules {
         return d;
     }
 
-    /** 직접 입력한 시세: 이 입고에 있는 출고처만, 1 ~ 10,000,000 원. */
+    /** 직접 입력한 시세: 이 선별에 있는 출고처만, 1 ~ 10,000,000 원. */
     public static void checkOverrides(Map<String, Long> overrides, Map<String, Outlet> receiptOutlets) {
         if (overrides == null) return;
         for (var e : overrides.entrySet()) {
             Outlet o = receiptOutlets.get(e.getKey());
-            if (o == null) throw new IllegalArgumentException("이 입고에 없는 출고처의 시세입니다: " + e.getKey());
+            if (o == null) throw new IllegalArgumentException("이 선별에 없는 출고처의 시세입니다: " + e.getKey());
             Long v = e.getValue();
             if (v == null || v < 1 || v > MAX_PRICE) {
                 throw new IllegalArgumentException("%s 시세는 1원 이상 %,d원 이하로 입력해 주세요".formatted(o.name(), MAX_PRICE));
@@ -49,12 +49,12 @@ public final class SettlementRules {
         }
     }
 
-    /** 수수료 제외는 이 입고에 있는 공판장 등급에만 지정할 수 있다. */
+    /** 수수료 제외는 이 선별에 있는 공판장 등급에만 지정할 수 있다. */
     public static void checkExclusions(Set<String> excluded, Map<String, Outlet> receiptOutlets) {
         if (excluded == null) return;
         for (String code : excluded) {
             Outlet o = receiptOutlets.get(code);
-            if (o == null) throw new IllegalArgumentException("이 입고에 없는 출고처입니다: " + code);
+            if (o == null) throw new IllegalArgumentException("이 선별에 없는 출고처입니다: " + code);
             if (o.group() != OutletGroup.MARKET_GRADE) {
                 throw new IllegalArgumentException("%s은(는) 공판장 등급이 아니라 수수료 제외를 지정할 수 없습니다".formatted(o.name()));
             }

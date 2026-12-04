@@ -134,7 +134,7 @@ public final class AnalysisXlsx {
             }
             rows.add(v.toArray());
         }
-        return table("등급 비율", "등급 비율(" + (byAmount ? "금액" : "박스") + " 기준, %)", "입고일 %s ~ %s · 확정된 정산만".formatted(g.from(), g.to()), head, rows, true);
+        return table("등급 비율", "등급 비율(" + (byAmount ? "금액" : "박스") + " 기준, %)", "선별일 %s ~ %s · 확정된 정산만".formatted(g.from(), g.to()), head, rows, true);
     }
 
     private static String trim(double d) {

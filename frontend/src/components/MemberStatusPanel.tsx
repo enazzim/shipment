@@ -71,7 +71,7 @@ export function MemberStatusPanel({ api, member, mode, onDone, onCancel }: Props
               <tbody>
                 {row('인큐 자재 미수금', `${won(check.unpaidIncu)}원`, check.unpaidIncu !== 0)}
                 {row('다음 정산에서 차감할 이월액', `${won(check.pendingCarryOver)}원`, check.pendingCarryOver !== 0)}
-                {row('미정산 입고', `${check.openReceipts}건`, check.openReceipts !== 0)}
+                {row('미정산 선별', `${check.openReceipts}건`, check.openReceipts !== 0)}
                 {row('미차감 회비', check.unpaidFeeMonths ? `${check.unpaidFeeMonths}개월 ${won(check.unpaidFeeAmount)}원` : '없음', check.unpaidFeeMonths !== 0)}
               </tbody>
             </table>

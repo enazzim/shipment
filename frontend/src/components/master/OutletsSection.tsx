@@ -27,7 +27,7 @@ export function OutletsSection({ api }: { api: Api }) {
   return (
     <div>
       <p className="hint">
-        정산서와 입고 입력 화면의 열 순서입니다. 유통업체(이마트·쿠팡 등)는 항상 공판장 등급보다 앞에 오고, ▲▼로 같은 구역 안에서 순서를 바꿉니다.
+        정산서와 선별 입력 화면의 열 순서입니다. 유통업체(이마트·쿠팡 등)는 항상 공판장 등급보다 앞에 오고, ▲▼로 같은 구역 안에서 순서를 바꿉니다.
         새 출고처는 홈플러스·아워홈처럼 여기서 추가하면 되고, 정산 방식(그룹)이 계산 방법을 정합니다.
       </p>
       <div className="toolbar">
@@ -55,7 +55,7 @@ export function OutletsSection({ api }: { api: Api }) {
                 <td>{o.unitLabel}</td>
                 <td>{o.boxesPerUnit}</td>
                 <td>{o.sizeNote ?? ''}</td>
-                <td>{o.active ? '사용 중' : '사용 안 함'}{o.inUse ? <span className="badge">입고 자료 있음</span> : null}</td>
+                <td>{o.active ? '사용 중' : '사용 안 함'}{o.inUse ? <span className="badge">선별 자료 있음</span> : null}</td>
                 <td className="act"><button onClick={() => { setMsg(''); setEditing(o); }}>수정</button></td>
               </tr>
             );
@@ -72,7 +72,7 @@ function OutletForm({ api, outlet, onDone, onCancel }: {
   const [d, setD] = useState<OutletDraft>(outlet ? outletDraftFrom(outlet) : emptyOutletDraft());
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
-  const locked = !!outlet?.inUse;   // 입고 자료가 있으면 계산 방식(그룹·환산 박스 수)은 못 바꾼다
+  const locked = !!outlet?.inUse;   // 선별 자료가 있으면 계산 방식(그룹·환산 박스 수)은 못 바꾼다
 
   const set = <K extends keyof OutletDraft>(k: K, v: OutletDraft[K]) => setD(p => ({ ...p, [k]: v }));
   const changeGroup = (g: OutletGroup) => {
@@ -114,13 +114,13 @@ function OutletForm({ api, outlet, onDone, onCancel }: {
         <label className="wide">규격 설명(선택)<input value={d.sizeNote} onChange={e => set('sizeNote', e.target.value)} placeholder="예: 18cm 이상" /></label>
         {outlet && (
           <label className="check inline">
-            <input type="checkbox" checked={d.active} onChange={e => set('active', e.target.checked)} /> 사용 중(끄면 입고 입력 화면에서 열이 사라집니다)
+            <input type="checkbox" checked={d.active} onChange={e => set('active', e.target.checked)} /> 사용 중(끄면 선별 입력 화면에서 열이 사라집니다)
           </label>
         )}
       </div>
       <p className="hint">{GROUP_HELP[d.group]}</p>
       {locked && (
-        <p className="hint bad">입고 자료가 있어 정산 방식과 환산 박스 수는 바꿀 수 없습니다(과거 정산이 달라지기 때문입니다).
+        <p className="hint bad">선별 자료가 있어 정산 방식과 환산 박스 수는 바꿀 수 없습니다(과거 정산이 달라지기 때문입니다).
           다르게 쓰려면 새 출고처를 추가하고 이 출고처는 ‘사용 안 함’으로 바꿔 주세요.</p>
       )}
       {err && <p className="bad" role="alert">{err}</p>}

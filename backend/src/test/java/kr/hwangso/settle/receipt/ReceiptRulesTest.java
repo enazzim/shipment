@@ -39,9 +39,9 @@ class ReceiptRulesTest {
     }
 
     @Test
-    @DisplayName("입고일이 없거나 회차가 1~5 밖이면 거부한다")
+    @DisplayName("선별일이 없거나 회차가 1~5 밖이면 거부한다")
     void dateAndSeq() {
-        assertTrue(error(new ReceiptGrid.SaveRequest(null, 1, List.of())).contains("입고일"));
+        assertTrue(error(new ReceiptGrid.SaveRequest(null, 1, List.of())).contains("선별일"));
         assertTrue(error(req(0)).contains("회차"));
         assertTrue(error(req(6)).contains("회차"));
         assertDoesNotThrow(() -> ReceiptRules.validate(req(5), OUTLETS, MEMBERS, MAX));
@@ -116,7 +116,7 @@ class ReceiptRulesTest {
     }
 
     @Test
-    @DisplayName("정산된 입고 비교: 요청에 든 출고처만 비교하고, 화면에 없는 열은 무시한다")
+    @DisplayName("정산된 선별 비교: 요청에 든 출고처만 비교하고, 화면에 없는 열은 무시한다")
     void sameOverRequested() {
         Map<String, Integer> stored = Map.of("EMART", 14, "CP2", 2, "NORMAL", 7);   // NORMAL 은 화면에 없는(사용 안 함) 열
         assertTrue(ReceiptRules.sameOverRequested(stored, 1, row(1, 1, Map.of("EMART", 14, "CP2", 2))));

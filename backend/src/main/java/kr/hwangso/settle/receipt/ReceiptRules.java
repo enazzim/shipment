@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** 입고 저장 요청의 검증과 비교(DB 없이 테스트 가능). 오류 메시지는 화면에 그대로 보여 준다. */
+/** 선별 저장 요청의 검증과 비교(DB 없이 테스트 가능). 오류 메시지는 화면에 그대로 보여 준다. */
 public final class ReceiptRules {
 
     public static final int MAX_SEQ = 5;
@@ -23,7 +23,7 @@ public final class ReceiptRules {
      *                      출고처 수량과 종이박스 모두에 적용한다.
      */
     public static void validate(ReceiptGrid.SaveRequest req, Map<String, OutletInfo> outlets, Map<Long, String> activeMembers, int maxQty) {
-        if (req == null || req.date() == null) throw new IllegalArgumentException("입고일을 입력해 주세요");
+        if (req == null || req.date() == null) throw new IllegalArgumentException("선별일을 입력해 주세요");
         if (req.seq() < 1 || req.seq() > MAX_SEQ) {
             throw new IllegalArgumentException("회차는 1~%d 사이여야 합니다".formatted(MAX_SEQ));
         }
@@ -68,7 +68,7 @@ public final class ReceiptRules {
 
     /**
      * 요청에 들어 있는 출고처 범위에서 저장된 값과 요청 값이 같은지.
-     * 화면에 없는 열(사용 안 함 출고처)은 요청에 없으므로 비교하지 않는다. 정산이 끝난 입고를 몰래 바꾸는 시도를 잡아낸다.
+     * 화면에 없는 열(사용 안 함 출고처)은 요청에 없으므로 비교하지 않는다. 정산이 끝난 선별를 몰래 바꾸는 시도를 잡아낸다.
      */
     public static boolean sameOverRequested(Map<String, Integer> stored, int storedPacking, ReceiptGrid.SaveRow row) {
         if (storedPacking != row.packingBoxes()) return false;

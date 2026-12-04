@@ -97,7 +97,7 @@ public class MemberService {
 
     // ───────── 탈퇴·재가입 ─────────
 
-    /** 탈퇴 전 확인: 미수 인큐 대금, 미차감 이월, 미정산 입고, 미차감 회비 */
+    /** 탈퇴 전 확인: 미수 인큐 대금, 미차감 이월, 미정산 선별, 미차감 회비 */
     public record WithdrawCheck(long unpaidIncu, long pendingCarryOver, long openReceipts,
                                 long unpaidFeeMonths, long unpaidFeeAmount) {
         public boolean clean() {
@@ -142,7 +142,7 @@ public class MemberService {
         WithdrawCheck c = withdrawCheck(memberId, at);
         if (!c.clean() && !force) {
             throw new IllegalStateException(
-                    "정리되지 않은 항목이 있습니다. 인큐 미수 %,d원, 이월 %,d원, 미정산 입고 %d건, 미차감 회비 %d개월(%,d원)"
+                    "정리되지 않은 항목이 있습니다. 인큐 미수 %,d원, 이월 %,d원, 미정산 선별 %d건, 미차감 회비 %d개월(%,d원)"
                             .formatted(c.unpaidIncu(), c.pendingCarryOver(), c.openReceipts(),
                                     c.unpaidFeeMonths(), c.unpaidFeeAmount()));
         }

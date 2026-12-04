@@ -27,7 +27,7 @@ export function RatesSection({ api }: { api: Api }) {
     <div>
       <p className="hint">
         단가나 요율이 바뀌면 <b>새 적용 시작일로 한 줄 추가</b>하세요(예: 선별비 2027년 인상 → 2027-01-01 부터 새 값).
-        이미 확정한 정산서의 금액은 바뀌지 않습니다. 아직 정산하지 않은 입고는 정산하는 날짜 기준의 단가로 계산됩니다.
+        이미 확정한 정산서의 금액은 바뀌지 않습니다. 아직 정산하지 않은 선별는 정산하는 날짜 기준의 단가로 계산됩니다.
       </p>
       {msg && <p className="ok" role="status">{msg}</p>}
       {err && <p className="bad" role="alert">{err}</p>}

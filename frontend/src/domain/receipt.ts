@@ -1,4 +1,4 @@
-// 입고 입력: 서버 ReceiptRules 와 같은 검증(데모 모드용·화면 입력 제한) + '전일 대비 이상값' 판정
+// 선별 입력: 서버 ReceiptRules 와 같은 검증(데모 모드용·화면 입력 제한) + '전일 대비 이상값' 판정
 
 export const MAX_SEQ = 5;
 /** 한 칸 최대 입력값의 기본값(기준정보에서 바꾼다). 출고처 수량과 종이박스 모두에 적용된다. */
@@ -22,7 +22,7 @@ const fmt = (n: number) => n.toLocaleString('ko-KR');
 
 /** 틀리면 서버와 같은 메시지의 Error. activeMembers: 정상 회원 id → "1번 김황소", maxQty: 한 칸 최대값 */
 export function validateSave(req: SaveReqIn, outlets: Record<string, OutletInfo>, activeMembers: Map<number, string>, maxQty: number = DEFAULT_MAX_QTY): void {
-  if (!req.date) throw new Error('입고일을 입력해 주세요');
+  if (!req.date) throw new Error('선별일을 입력해 주세요');
   if (!Number.isInteger(req.seq) || req.seq < 1 || req.seq > MAX_SEQ) throw new Error(`회차는 1~${MAX_SEQ} 사이여야 합니다`);
   const seen = new Set<number>();
   for (const row of req.rows ?? []) {
@@ -55,7 +55,7 @@ export function sameMemo(storedMemo: string | null | undefined, row: SaveRowIn):
   return row.memo == null || cleanMemo(row.memo) === cleanMemo(storedMemo);
 }
 
-/** 요청에 든 출고처 범위에서 저장된 값과 같은지(정산이 끝난 입고를 몰래 바꾸는 시도를 잡는다) */
+/** 요청에 든 출고처 범위에서 저장된 값과 같은지(정산이 끝난 선별를 몰래 바꾸는 시도를 잡는다) */
 export function sameOverRequested(stored: Record<string, number>, storedPacking: number, row: SaveRowIn): boolean {
   if (storedPacking !== row.packingBoxes) return false;
   return Object.entries(row.qty ?? {}).every(([code, v]) => (stored[code] ?? 0) === (v ?? 0));
@@ -66,8 +66,8 @@ export function sameOverRequested(stored: Record<string, number>, storedPacking:
 /** 판정 기준. 기준정보에서 바꾸며(서버 ReceiptCheckRules 와 같은 이름·범위·기본값), 안내문에도 같은 숫자를 쓴다. */
 export interface CheckRules {
   absLimit: number;      // 이 값을 넘으면 무조건 확인
-  ratioUp: number;       // 직전 입고의 몇 배 이상이면
-  ratioDown: number;     // 직전 입고의 1/몇 이하이면
+  ratioUp: number;       // 직전 선별의 몇 배 이상이면
+  ratioDown: number;     // 직전 선별의 1/몇 이하이면
   minDiff: number;       // 위 두 경우에도 차이가 이보다 작으면 정상으로 본다(2 → 5 같은 작은 수량)
   peerMinCount: number;  // 같은 날 값이 있는 회원이 이 수 이상일 때만 다른 회원과 비교
   peerRatio: number;     // 같은 날 중간값의 몇 배 이상이면
@@ -86,8 +86,8 @@ const isRatio = (v: number) => Number.isFinite(v) && v >= 1.1 && v <= 100 && Mat
 export function validateCheckRules(r: CheckRules): string | null {
   if (!isWhole(r.maxQty, MIN_MAX_QTY, LIMIT_MAX_QTY)) return `한 칸 최대 입력값은 ${fmt(MIN_MAX_QTY)} 이상 ${fmt(LIMIT_MAX_QTY)} 이하로 입력해 주세요`;
   if (!isWhole(r.absLimit, 1, r.maxQty)) return `무조건 확인할 큰 값은 1 이상, 한 칸 최대 입력값(${fmt(r.maxQty)}) 이하로 입력해 주세요`;
-  if (!isRatio(r.ratioUp)) return '직전 입고보다 많은 정도(배)는 1.1 이상 100 이하, 소수 둘째 자리까지 입력해 주세요';
-  if (!isRatio(r.ratioDown)) return '직전 입고보다 적은 정도(1/몇)는 1.1 이상 100 이하, 소수 둘째 자리까지 입력해 주세요';
+  if (!isRatio(r.ratioUp)) return '직전 선별보다 많은 정도(배)는 1.1 이상 100 이하, 소수 둘째 자리까지 입력해 주세요';
+  if (!isRatio(r.ratioDown)) return '직전 선별보다 적은 정도(1/몇)는 1.1 이상 100 이하, 소수 둘째 자리까지 입력해 주세요';
   if (!isWhole(r.minDiff, 0, 1000)) return '작은 수량 예외(차이)는 0 이상 1,000 이하로 입력해 주세요';
   if (!isWhole(r.peerMinCount, 3, 100)) return '다른 회원과 비교할 최소 인원은 3 이상 100 이하로 입력해 주세요';
   if (!isRatio(r.peerRatio)) return '같은 날 중간값 대비 배수는 1.1 이상 100 이하, 소수 둘째 자리까지 입력해 주세요';
@@ -95,10 +95,10 @@ export function validateCheckRules(r: CheckRules): string | null {
   return null;
 }
 
-/** 직전 입고가 prev 일 때 이 기준에서 '많음'으로 강조되기 시작하는 가장 작은 값(설정 화면의 예시용) */
+/** 직전 선별가 prev 일 때 이 기준에서 '많음'으로 강조되기 시작하는 가장 작은 값(설정 화면의 예시용) */
 export const firstFlaggedUp = (prev: number, r: CheckRules): number => Math.max(Math.ceil(prev * r.ratioUp), prev + r.minDiff);
 
-/** 직전 입고가 prev 일 때 '적음'으로 강조되는 가장 큰 값. 없으면 null(0 은 검사하지 않으므로 1 이상만 해당) */
+/** 직전 선별가 prev 일 때 '적음'으로 강조되는 가장 큰 값. 없으면 null(0 은 검사하지 않으므로 1 이상만 해당) */
 export function lastFlaggedDown(prev: number, r: CheckRules): number | null {
   const v = Math.min(Math.floor(prev / r.ratioDown), prev - r.minDiff);
   return v >= 1 ? v : null;
@@ -107,7 +107,7 @@ export function lastFlaggedDown(prev: number, r: CheckRules): number | null {
 export interface SuspectInput {
   /** [행][열]. 마지막 열은 종이박스 */
   values: number[][];
-  /** 행마다 직전 입고의 같은 모양 값. 직전 입고가 없으면 null */
+  /** 행마다 직전 선별의 같은 모양 값. 직전 선별가 없으면 null */
   prevValues: (number[] | null)[];
   prevDates: (string | null)[];
   /** 정산이 끝난 행은 검사하지 않고, 다른 회원과 비교하는 통계에서도 뺀다 */
@@ -128,7 +128,7 @@ const md = (d: string | null) => (d ? d.slice(5) : '');
 
 /**
  * 오기입이 의심되는 칸을 찾는다. 막지는 않고 강조만 한다(실제로 평소와 다르게 들어온 것일 수도 있으므로).
- * 우선순위: 직전 입고 대비(UP/DOWN) → 같은 날 다른 회원 대비(PEER) → 절대값(ABS). 한 칸에는 가장 구체적인 이유 하나만 붙인다.
+ * 우선순위: 직전 선별 대비(UP/DOWN) → 같은 날 다른 회원 대비(PEER) → 절대값(ABS). 한 칸에는 가장 구체적인 이유 하나만 붙인다.
  */
 export function findSuspects(input: SuspectInput, rules: CheckRules = DEFAULT_CHECK): Suspect[] {
   const { values, prevValues, prevDates, locked } = input;
@@ -149,9 +149,9 @@ export function findSuspects(input: SuspectInput, rules: CheckRules = DEFAULT_CH
 
       if (prevValues[r] && prev > 0) {
         if (v >= prev * rules.ratioUp && v - prev >= rules.minDiff) {
-          found = { r, c, value: v, kind: 'UP', message: `이전 입고(${md(prevDates[r])})의 ${fmt(prev)}보다 ${Math.round((v / prev) * 10) / 10}배 많습니다` };
+          found = { r, c, value: v, kind: 'UP', message: `이전 선별(${md(prevDates[r])})의 ${fmt(prev)}보다 ${Math.round((v / prev) * 10) / 10}배 많습니다` };
         } else if (v * rules.ratioDown <= prev && prev - v >= rules.minDiff) {
-          found = { r, c, value: v, kind: 'DOWN', message: `이전 입고(${md(prevDates[r])})의 ${fmt(prev)}보다 1/${Math.round((prev / v) * 10) / 10}로 적습니다` };
+          found = { r, c, value: v, kind: 'DOWN', message: `이전 선별(${md(prevDates[r])})의 ${fmt(prev)}보다 1/${Math.round((prev / v) * 10) / 10}로 적습니다` };
         }
       }
       if (!found && peers[c].length >= rules.peerMinCount) {

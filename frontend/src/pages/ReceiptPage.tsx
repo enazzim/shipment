@@ -203,7 +203,7 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
         <b>종이박스(박스비 박스 수)는 공판장 등급 수량의 합이 자동 입력됩니다</b>(이마트·쿠팡 콘티는 박스비 대상이 아니라 들어가지 않습니다). 확인용 칸이며, 실제 사용한 수와 다르면 직접 고치세요. 직접 고친 칸은 이후 수량을 바꿔도 그대로 둡니다.
         엑셀에서 복사한 여러 칸을 Ctrl+V 로 붙여넣을 수 있고, 한 칸은 {won(rules.maxQty)}까지(수량·종이박스 모두) 입력할 수 있습니다.
         <br />강조 기준: 이 회원의 직전 선별보다 {rules.ratioUp}배 이상 많거나 1/{rules.ratioDown} 이하로 적을 때, 같은 날 다른 회원보다 유난히 많을 때,
-        {' '}{won(rules.absLimit)}을 넘을 때. 막지는 않고 저장할 때 한 번 더 물어봅니다. (기준은 기준정보 &gt; 입고 이상값에서 바꿉니다)</p>
+        {' '}{won(rules.absLimit)}을 넘을 때. 막지는 않고 저장할 때 한 번 더 물어봅니다. (기준은 기준정보 &gt; 선별 이상값에서 바꿉니다)</p>
       <ExcelGrid
         columns={columns}
         rows={grid.rows.map(r => ({ key: String(r.memberId), label: `${r.memberNo}. ${r.name}`,

@@ -27,7 +27,7 @@ export interface AuditPage { rows: AuditRow[]; more: boolean; entities: string[]
 export interface AuthStatus { enabled: boolean; configured: boolean; loggedIn: boolean }
 
 export const ENTITY_LABEL: Record<string, string> = {
-  settlement: '정산', RECEIPT: '입고', WEEKLY_PRICE: '주간 시세', AUCTION: '공판 결과', OUTLET: '출고처·등급', RATE: '공제 단가', SETTING: '기준 설정',
+  settlement: '정산', RECEIPT: '선별', WEEKLY_PRICE: '주간 시세', AUCTION: '공판 결과', OUTLET: '출고처·등급', RATE: '공제 단가', SETTING: '기준 설정',
   ISSUER: '발행 명의', MARKET: '공판장', MATERIAL_ITEM: '인큐 품목', MATERIAL_PRICE: '인큐 단가', MATERIAL_PURCHASE: '인큐 매입', MATERIAL_ISSUE: '인큐 출고',
   SUPPLIER_PAYMENT: '업체 결제', STOCKTAKE: '재고 실사', LEDGER: '장부 입출금', WORKER: '선별 인력', WAGE_PAYMENT: '월급 지급', TRANSPORT_PAYMENT: '운송비 지급',
   BACKUP: '백업·복구', BACKUP_SETTINGS: '백업 설정', AUTH: '로그인',

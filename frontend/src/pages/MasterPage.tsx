@@ -10,8 +10,8 @@ import { ReceiptCheckSection } from '../components/master/ReceiptCheckSection';
 const SECTIONS = [
   { key: 'outlets', label: '출고처·등급' },
   { key: 'rates', label: '공제 단가·요율' },
-  { key: 'settings', label: '끝수·평균 시세' },
-  { key: 'check', label: '입고 이상값' },
+  { key: 'settings', label: '끝수 처리' },
+  { key: 'check', label: '선별 이상값' },
   { key: 'markets', label: '공판장' },
   { key: 'issuers', label: '정산서 발행 명의' },
 ] as const;

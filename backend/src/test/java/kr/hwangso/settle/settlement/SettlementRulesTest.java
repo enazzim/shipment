@@ -56,14 +56,14 @@ class SettlementRulesTest {
     // ───── 시세·제외 ─────
 
     @Test
-    @DisplayName("직접 입력 시세는 이 입고의 출고처만, 1 ~ 10,000,000")
+    @DisplayName("직접 입력 시세는 이 선별의 출고처만, 1 ~ 10,000,000")
     void overrides() {
         assertDoesNotThrow(() -> SettlementRules.checkOverrides(Map.of("EMART", 19_000L, "CP2", 1L, "SPECIAL", 10_000_000L), OUTLETS));
         assertDoesNotThrow(() -> SettlementRules.checkOverrides(null, OUTLETS));
         assertTrue(msg(() -> SettlementRules.checkOverrides(Map.of("CP2", 0L), OUTLETS)).contains("쿠팡2"));
         assertTrue(msg(() -> SettlementRules.checkOverrides(Map.of("CP2", -1L), OUTLETS)).contains("1원 이상"));
         assertTrue(msg(() -> SettlementRules.checkOverrides(Map.of("CP2", 10_000_001L), OUTLETS)).contains("10,000,000"));
-        assertTrue(msg(() -> SettlementRules.checkOverrides(Map.of("NOPE", 1_000L), OUTLETS)).contains("이 입고에 없는"));
+        assertTrue(msg(() -> SettlementRules.checkOverrides(Map.of("NOPE", 1_000L), OUTLETS)).contains("이 선별에 없는"));
     }
 
     @Test
@@ -72,7 +72,7 @@ class SettlementRulesTest {
         assertDoesNotThrow(() -> SettlementRules.checkExclusions(Set.of("SPECIAL"), OUTLETS));
         assertDoesNotThrow(() -> SettlementRules.checkExclusions(Set.of(), OUTLETS));
         assertTrue(msg(() -> SettlementRules.checkExclusions(Set.of("EMART"), OUTLETS)).contains("공판장 등급이 아니라"));
-        assertTrue(msg(() -> SettlementRules.checkExclusions(Set.of("NOPE"), OUTLETS)).contains("이 입고에 없는"));
+        assertTrue(msg(() -> SettlementRules.checkExclusions(Set.of("NOPE"), OUTLETS)).contains("이 선별에 없는"));
     }
 
     // ───── 수기 공제 ─────

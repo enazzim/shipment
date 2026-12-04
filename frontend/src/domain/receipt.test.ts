@@ -18,8 +18,8 @@ describe('저장 검증(서버 ReceiptRules 와 같은 메시지)', () => {
     expect(msg(() => validateSave({ date: D, seq: 1, rows: null }, OUTLETS, MEMBERS))).toBe('');
   });
 
-  it('입고일·회차(1~5)', () => {
-    expect(msg(() => validateSave({ date: null, seq: 1, rows: [] }, OUTLETS, MEMBERS))).toContain('입고일');
+  it('선별일·회차(1~5)', () => {
+    expect(msg(() => validateSave({ date: null, seq: 1, rows: [] }, OUTLETS, MEMBERS))).toContain('선별일');
     for (const seq of [0, 6, 1.5]) expect(msg(() => validateSave({ date: D, seq, rows: [] }, OUTLETS, MEMBERS)), String(seq)).toContain('회차');
     expect(msg(() => validateSave({ date: D, seq: 5, rows: [] }, OUTLETS, MEMBERS))).toBe('');
   });
@@ -51,7 +51,7 @@ describe('저장 검증(서버 ReceiptRules 와 같은 메시지)', () => {
     expect(isEmptyRow(row(1, 0, { EMART: 1 }))).toBe(false);
   });
 
-  it('정산된 입고 비교: 요청에 든 출고처만 비교', () => {
+  it('정산된 선별 비교: 요청에 든 출고처만 비교', () => {
     const stored = { EMART: 14, CP2: 2, NORMAL: 7 };
     expect(sameOverRequested(stored, 1, row(1, 1, { EMART: 14, CP2: 2 }))).toBe(true);
     expect(sameOverRequested(stored, 1, row(1, 1, { EMART: 14, CP2: 2, HIGH: 0 }))).toBe(true);
@@ -67,12 +67,12 @@ describe('저장 검증(서버 ReceiptRules 와 같은 메시지)', () => {
 const input = (values: number[][], prev: (number[] | null)[] = values.map(() => null), locked: boolean[] = values.map(() => false)) =>
   ({ values, prevValues: prev, prevDates: prev.map(p => (p ? '2026-11-18' : null)), locked });
 
-describe('이상값: 직전 입고 대비', () => {
+describe('이상값: 직전 선별 대비', () => {
   it('14 → 140 처럼 자릿수를 잘못 친 경우를 잡는다', () => {
     const s = findSuspects(input([[140, 2, 1]], [[14, 2, 1]]));
     expect(s).toHaveLength(1);
     expect(s[0]).toMatchObject({ r: 0, c: 0, value: 140, kind: 'UP' });
-    expect(s[0].message).toBe('이전 입고(11-18)의 14보다 10배 많습니다');
+    expect(s[0].message).toBe('이전 선별(11-18)의 14보다 10배 많습니다');
   });
 
   it('2배 정도 늘어난 것은 정상으로 본다(실제로 많이 가져올 수 있음)', () => {
@@ -92,7 +92,7 @@ describe('이상값: 직전 입고 대비', () => {
   it('1/3 이하로 줄면 잡는다(20 → 5), 조금 줄면 정상(20 → 8)', () => {
     const s = findSuspects(input([[5, 0, 0]], [[20, 0, 0]]));
     expect(s[0]).toMatchObject({ kind: 'DOWN', value: 5 });
-    expect(s[0].message).toBe('이전 입고(11-18)의 20보다 1/4로 적습니다');
+    expect(s[0].message).toBe('이전 선별(11-18)의 20보다 1/4로 적습니다');
     expect(findSuspects(input([[8, 0, 0]], [[20, 0, 0]]))).toEqual([]);
   });
 
@@ -109,7 +109,7 @@ describe('이상값: 직전 입고 대비', () => {
   });
 });
 
-describe('이상값: 같은 날 다른 회원과 비교(입고 이력이 없는 도입 초기)', () => {
+describe('이상값: 같은 날 다른 회원과 비교(선별 이력이 없는 도입 초기)', () => {
   const col = (vs: number[]) => vs.map(v => [v, 0, 0]);
 
   it('다른 회원은 10~13 인데 한 명만 140 이면 잡는다', () => {
@@ -234,7 +234,7 @@ describe('이상값 기준 설정', () => {
     expect(validateCheckRules(rules({ maxQty: 100, absLimit: 100 }))).toBeNull();
   });
 
-  it('입고 저장 검증이 바꾼 최대값을 따른다(수량·종이박스 모두)', () => {
+  it('선별 저장 검증이 바꾼 최대값을 따른다(수량·종이박스 모두)', () => {
     const OUT = { EMART: { name: '이마트', active: true } };
     const mem = new Map([[1, '1번 김황소']]);
     const ok = (maxQty: number, packing: number, qty: number) =>
@@ -305,7 +305,7 @@ describe('박스비 박스 수 자동 입력(공판장 출하 박스만)', () =>
   });
 });
 
-describe('선별 비고(v1.5: 원물 입고 없음)', () => {
+describe('선별 비고(v1.5: 원물 선별 없음)', () => {
   it('저장 검증: 비고는 200자 이하', () => {
     const base = { memberId: 1, packingBoxes: 0 };
     expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, memo: '가'.repeat(201) }] }, OUTLETS, MEMBERS))).toContain('비고');

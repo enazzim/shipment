@@ -24,16 +24,16 @@ export function checkSettleDate(settle: string | null | undefined, receiptDate: 
 export function checkOverrides(overrides: Record<string, number> | undefined, receiptOutlets: Record<string, { name: string }>): void {
   for (const [code, v] of Object.entries(overrides ?? {})) {
     const o = receiptOutlets[code];
-    if (!o) throw new Error(`이 입고에 없는 출고처의 시세입니다: ${code}`);
+    if (!o) throw new Error(`이 선별에 없는 출고처의 시세입니다: ${code}`);
     if (!Number.isInteger(v) || v < 1 || v > MAX_PRICE) throw new Error(`${o.name} 시세는 1원 이상 ${fmt(MAX_PRICE)}원 이하로 입력해 주세요`);
   }
 }
 
-/** 수수료 제외는 이 입고에 있는 공판장 등급에만 */
+/** 수수료 제외는 이 선별에 있는 공판장 등급에만 */
 export function checkExclusions(excluded: string[] | undefined, receiptOutlets: Record<string, { name: string; group: OutletGroup }>): void {
   for (const code of excluded ?? []) {
     const o = receiptOutlets[code];
-    if (!o) throw new Error(`이 입고에 없는 출고처입니다: ${code}`);
+    if (!o) throw new Error(`이 선별에 없는 출고처입니다: ${code}`);
     if (o.group !== 'MARKET_GRADE') throw new Error(`${o.name}은(는) 공판장 등급이 아니라 수수료 제외를 지정할 수 없습니다`);
   }
 }

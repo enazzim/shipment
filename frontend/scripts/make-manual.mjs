@@ -75,11 +75,14 @@ const section = (t, img) => {
 };
 section(START);
 section(FLOW);
-const imgOf = { receipt: 'receipt', price: 'price', settle: 'settle', incu: 'incu', report: 'report', analysis: 'analysis', ledger: 'ledger', member: 'member', master: 'master', admin: 'admin' };
+// v1.5 로 화면이 바뀐 곳(선별 입력·시세·정산·소모품·조회·분석·장부·기준정보)의 그림은 옛 모양이라 새로 찍기 전까지 뺀다.
+// 새 그림을 docs/manual-img 에 같은 이름으로 넣고 아래 목록에서 이름을 옮기면 다시 들어간다.
+const imgOf = { member: 'member', admin: 'admin' };
+const STALE = ['receipt', 'price', 'settle', 'incu', 'report', 'analysis', 'ledger', 'master'];
 for (const t of TOPICS) {
   children.push(new Paragraph({ children: [new PageBreak()] }));
   section(t, imgOf[t.key]);
-  if (t.key === 'receipt') children.push(...image('help-open', '시세 화면에서 "사용설명서"를 누르면 이 설명서가 화면에 나옵니다. "화면으로 돌아가기"나 위쪽 메뉴를 누르면 닫힙니다.'));
+  if (t.key === 'receipt' && !STALE.includes('help-open')) children.push(...image('help-open', '시세 화면에서 "사용설명서"를 누르면 이 설명서가 화면에 나옵니다. "화면으로 돌아가기"나 위쪽 메뉴를 누르면 닫힙니다.'));
 }
 
 const heading = (size, before) => ({ run: { font: FONT, size, bold: true, color: '14532D' }, paragraph: { spacing: { before, after: 120 }, keepNext: true } });

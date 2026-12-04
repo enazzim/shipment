@@ -50,7 +50,7 @@ export function AveragePanel({ api, grades, from, to, roundingLabel, version }: 
         </tbody>
       </table>
       <p className="hint">
-        위 입고일에 들어온 건을 정산하면 이 평균이 공판장 등급 시세로 자동 적용됩니다(기간·끝수는 기준정보에서 바꿉니다). 이미 확정한 정산은 바뀌지 않습니다.
+        위 정산 기간의 공판 결과 전체(전 공판장·전 일자)로 낸 평균입니다. 정산할 때 이 평균(원 미만 버림)이 공판장 등급 시세로 모든 회원에게 같게 적용됩니다. 이미 확정한 정산은 바뀌지 않습니다.
       </p>
       {err && <p className="bad" role="alert">{err}</p>}
     </div>

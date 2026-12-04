@@ -34,7 +34,7 @@ public class MasterAdminService {
 
     // ───────────────────────── 출고처·등급 ─────────────────────────
 
-    /** 관리 화면용: 사용 안 함 포함 전체 + 입고 자료가 있어 계산 방식을 못 바꾸는지(inUse) */
+    /** 관리 화면용: 사용 안 함 포함 전체 + 선별 자료가 있어 계산 방식을 못 바꾸는지(inUse) */
     public record OutletAdmin(long id, String code, String name, OutletGroup group, int boxesPerUnit, String unitLabel,
                               String sizeNote, int sortOrder, boolean active, boolean inUse, long openQtyLines) {}
 
@@ -85,12 +85,12 @@ public class MasterAdminService {
         boolean calcChanged = c.group() != old.group() || c.boxesPerUnit() != old.boxesPerUnit();
         if (calcChanged && old.inUse()) {
             throw new IllegalStateException(
-                    "'%s'은(는) 이미 입고 자료가 있어 정산 방식(그룹)과 환산 박스 수를 바꿀 수 없습니다. 과거 정산이 달라지기 때문입니다. 새 출고처를 추가하고 이 출고처는 '사용 안 함'으로 바꿔 주세요."
+                    "'%s'은(는) 이미 선별 자료가 있어 정산 방식(그룹)과 환산 박스 수를 바꿀 수 없습니다. 과거 정산이 달라지기 때문입니다. 새 출고처를 추가하고 이 출고처는 '사용 안 함'으로 바꿔 주세요."
                             .formatted(old.name()));
         }
         if (old.active() && !c.active() && old.openQtyLines() > 0) {
             throw new IllegalStateException(
-                    "'%s' 수량이 들어 있는 미정산 입고가 %d건 있습니다. 먼저 정산한 뒤 '사용 안 함'으로 바꿔 주세요."
+                    "'%s' 수량이 들어 있는 미정산 선별가 %d건 있습니다. 먼저 정산한 뒤 '사용 안 함'으로 바꿔 주세요."
                             .formatted(old.name(), old.openQtyLines()));
         }
 
@@ -191,10 +191,10 @@ public class MasterAdminService {
         String memo = RateRules.cleanMemo(in.memo());
         ensureRateDateFree(old.type(), from, id);
         if (isEarliest(old) && from.isAfter(old.effectiveFrom())) {
-            // 가장 처음 단가를 늦추면 그 사이 날짜에는 단가가 없어진다. 이미 입고·정산 자료가 있는 날짜(또는 오늘) 이후로는 못 늦춘다.
+            // 가장 처음 단가를 늦추면 그 사이 날짜에는 단가가 없어진다. 이미 선별·정산 자료가 있는 날짜(또는 오늘) 이후로는 못 늦춘다.
             LocalDate limit = earliestDataDate();
             if (from.isAfter(limit)) {
-                throw new IllegalStateException("가장 처음 단가의 적용 시작일은 %s 이후로 늦출 수 없습니다. 그 날짜의 입고·정산에 단가가 없어지기 때문입니다. 새 적용일로 단가를 추가해 주세요."
+                throw new IllegalStateException("가장 처음 단가의 적용 시작일은 %s 이후로 늦출 수 없습니다. 그 날짜의 선별·정산에 단가가 없어지기 때문입니다. 새 적용일로 단가를 추가해 주세요."
                         .formatted(limit));
             }
         }
@@ -218,7 +218,7 @@ public class MasterAdminService {
                 .orElseThrow(() -> new IllegalArgumentException("단가를 찾을 수 없습니다: " + id));
     }
 
-    /** 오늘, 가장 이른 입고일, 가장 이른 정산일 중 가장 빠른 날 — 이 날짜에는 단가가 있어야 한다. */
+    /** 오늘, 가장 이른 선별일, 가장 이른 정산일 중 가장 빠른 날 — 이 날짜에는 단가가 있어야 한다. */
     private LocalDate earliestDataDate() {
         LocalDate d = LocalDate.now();
         for (String sql : List.of("SELECT MIN(receipt_date) FROM receipt", "SELECT MIN(settle_date) FROM settlement")) {
@@ -282,7 +282,7 @@ public class MasterAdminService {
         return m;
     }
 
-    // ───────────────────────── 입고 이상값 기준 ─────────────────────────
+    // ───────────────────────── 선별 이상값 기준 ─────────────────────────
 
     private static final String[] CHECK_KEYS = {
             "receipt.check.absLimit", "receipt.check.ratioUp", "receipt.check.ratioDown", "receipt.check.minDiff",
@@ -312,7 +312,7 @@ public class MasterAdminService {
                     jdbc.sql("SELECT COALESCE(MAX(packing_boxes), 0) FROM receipt").query(Long.class).single());
             if (largest > in.maxQty()) {
                 throw new IllegalArgumentException(
-                        "이미 입력된 값 중 %,d 이 있어 한 칸 최대 입력값을 %,d(으)로 낮출 수 없습니다. 먼저 그 입고를 고치거나, %,d 이상으로 정해 주세요."
+                        "이미 입력된 값 중 %,d 이 있어 한 칸 최대 입력값을 %,d(으)로 낮출 수 없습니다. 먼저 그 선별를 고치거나, %,d 이상으로 정해 주세요."
                                 .formatted(largest, in.maxQty(), largest));
             }
         }
