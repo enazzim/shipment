@@ -137,6 +137,10 @@ export function resettleImpact(newPayout: number, previous: PreviousSettlement):
   }
 }
 
+/** 정산 화면의 회비 안내: '미차감 2개월 60,000원'. 미차감이 없으면 null */
+export const feeText = (months: number | undefined, amount: number | undefined): string | null =>
+  months && months > 0 ? `미차감 ${months}개월 ${fmt(amount ?? 0)}원` : null;
+
 // ───────────── 일괄 정산 화면: 선별일별 선택, 회원별 옵션 ─────────────
 
 /** 미정산 선별을 선별일별로 묶는다(선별 결과가 있는 건만). 날짜 오름차순. */

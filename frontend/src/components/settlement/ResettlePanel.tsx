@@ -5,7 +5,7 @@ import { StatementView } from '../StatementView';
 import { MemberAdjust } from './MemberAdjust';
 import { docFromPreview } from '../../domain/statement';
 import { won } from '../../domain/settlement';
-import { emptyOpt, manualDeductionsOf, resettleImpact, type MemberOpt } from '../../domain/settlementFlow';
+import { emptyOpt, feeText, manualDeductionsOf, resettleImpact, type MemberOpt } from '../../domain/settlementFlow';
 import { localToday as today } from '../../domain/date';
 
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
@@ -85,7 +85,7 @@ export function ResettlePanel({ api, target, suppliesMenu, onDone, onCancel }: {
               </tbody>
             </table>
             <MemberAdjust lines={preview.result.lines} opt={opt} onChange={setOpt} defaultFee={true} defaultIncu={true} suppliesMenu={suppliesMenu}
-              feeText={preview.result.deductions.find(d => d.type === 'MEMBERSHIP_FEE')?.memo ?? null} reasonAlways />
+              feeText={feeText(preview.unpaidFeeMonths, preview.unpaidFeeAmount)} reasonAlways />
             {preview.previous && (
               <div className={`resettle${blocked ? ' blocked' : ''}`}>
                 <h3>재정산 <small>이전 판 {preview.previous.revision}</small></h3>

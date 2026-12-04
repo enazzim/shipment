@@ -246,6 +246,8 @@ export interface Preview {
   notices?: string[];
   previous?: PreviousSettlement | null;
   days?: SortDay[];
+  /** 회비 공제를 켜지 않아도 보여 주는 미차감 회비(개월·금액) */
+  unpaidFeeMonths?: number; unpaidFeeAmount?: number;
 }
 
 /** NORMAL 처음 이체 / EXTRA 재정산 차액 이체 / CARRY 입금액 0 이하(이월) / OVERPAID 과지급(다음 정산에서 차감) / SAME 이미 보낸 금액과 같음 */

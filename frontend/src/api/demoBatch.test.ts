@@ -83,3 +83,39 @@ describe('일괄 정산 시연 모드(서버와 같은 시나리오)', () => {
     expect(park.result.payout).toBe(419900 - 8000);
   });
 });
+
+describe('인큐 공제 시연 모드(애호박 개수 × 장당 단가)', () => {
+  it('낸 애호박 개수만큼 장당 단가로 공제하고, 확정하면 미수가 줄고 취소하면 돌아온다', async () => {
+    const api = demoApi();
+    await api.saveWeekly('2026-12-02', { EMART: 19000 });
+    await api.addAuctions([{ saleDate: '2026-12-03', marketId: 1, outletCode: 'A_SPECIAL', boxes: 20, unitPrice: 23000, amount: 460000 }]);
+    // 회원 2: 청우 3타공(4,000매) 1박스를 박스 단가 160,000원에 가져감 → 장당 40원
+    await api.incuAddPrice({ itemId: 3, purchasePrice: 150000, salePrice: 160000, effectiveFrom: '2026-11-01' });
+    await api.incuAddPurchase({ itemId: 3, inDate: '2026-11-05', qty: 5, unitPrice: null, memo: '' });
+    await api.incuAddIssue({ itemId: 3, memberId: 2, issueDate: '2026-11-10', qty: 1, unitPrice: null, paidDirect: false });
+    await api.saveGrid('2026-12-02', 1, [
+      { memberId: 1, packingBoxes: 0, qty: { EMART: 5 } },                       // 회원 1: 인큐 안 가져감
+      { memberId: 2, packingBoxes: 0, qty: { EMART: 5, A_SPECIAL: 20 } },       // 회원 2: 환산 25박스 = 애호박 500개
+    ]);
+    const ids = (await api.pending()).filter(p => p.receiptDate === '2026-12-02').map(p => p.receiptId);
+    const req = { receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, includeIncu: true };
+
+    const p = await api.previewBatch(req);
+    const park = p.members.find(m => m.memberId === 2)!;
+    const inc = park.result.deductions.find(d => d.type === 'INCU')!;
+    expect(inc.amount).toBe(20_000);                  // 500장 × 160,000 ÷ 4,000
+    expect(inc.memo).toContain('500장');
+    expect(p.members.find(m => m.memberId === 1)!.result.deductions.some(d => d.type === 'INCU')).toBe(false);
+    expect((await api.previewBatch({ ...req, includeIncu: false })).members.find(m => m.memberId === 2)!.result.deductions.some(d => d.type === 'INCU')).toBe(false);
+
+    const before = (await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount;
+    expect(before).toBe(160_000);
+    const c = await api.confirmBatch(req);
+    expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(140_000);   // 남은 3,500장 × 40
+    const issue = (await api.incuIssues(2)).find(i => i.qty === 1)!;
+    expect([issue.deductedSheets, issue.totalSheets]).toEqual([500, 4000]);
+    await expect(api.incuDeleteIssue(issue.id)).rejects.toThrow('정산');
+    await api.cancelBatch(c.batchId, 'test');
+    expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(160_000);
+  });
+});

@@ -91,20 +91,26 @@ describe('미수금·미지급금·정산 연동', () => {
     s.setPaidDirect(a, true);
     expect(s.unpaidFor(1)).toBe(76000);
     s.setPaidDirect(a, false);
-    s.link([a, b], 9);
+    s.addDeductions(9, [{ issueId: a, sheets: 6000 }]);   // 3박스(12,000장) 중 절반만 공제
+    expect(s.unpaidFor(1)).toBe(52500 + 76000);
+    s.addDeductions(9, [{ issueId: a, sheets: 6000 }, { issueId: b, sheets: 8000 }]);
     expect(s.unpaidFor(1)).toBe(0);
     expect(msg(() => s.deleteIssue(a))).toContain('정산');
     expect(msg(() => s.setPaidDirect(a, true))).toContain('정산');
     s.release(9);
     expect(s.unpaidFor(1)).toBe(181000);
   });
-  it('공제 후보: 재정산 미리보기는 그 정산이 차감한 건도 포함', () => {
+  it('공제 잔량: 먼저 가져간 순서, 일부만 공제했으면 그만큼 남고 재정산 미리보기는 그 정산이 공제한 장수도 포함', () => {
     const s = stocked();
-    const a = issue(s, 1, '2026-11-10', 3);
-    s.link([a], 7);
-    expect(s.deductible(1).length).toBe(0);
-    expect(s.deductible(1, 7).map(x => x.id)).toEqual([a]);
-    expect(IncuStore.memo(s.deductible(1, 7)[0], s.listItems())).toBe('청우 3타공 3박스');
+    const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-12', 1);   // 청우 3타공 4,000매: 12,000장 + 4,000장
+    s.addDeductions(7, [{ issueId: a, sheets: 5000 }]);
+    expect(s.remains(1).map(r => [r.issueId, r.remainingSheets, r.sheetsPerBox])).toEqual([[a, 7000, 4000], [b, 4000, 4000]]);
+    expect(s.remains(1, 7)[0].remainingSheets).toBe(12000);
+    expect(s.listIssues(1)[1]).toMatchObject({ id: a, deductedSheets: 5000, totalSheets: 12000, settlementId: 7 });
+    s.setPaidDirect(b, true);
+    expect(s.remains(1).map(r => r.issueId)).toEqual([a]);   // 직접 납부한 출고분은 공제하지 않는다
+    s.release(7);
+    expect(s.remains(1)[0].remainingSheets).toBe(12000);
   });
   it('업체 결제는 미지급금을 줄이고 없는 업체는 거부', () => {
     const s = stocked();

@@ -13,7 +13,8 @@ import java.util.Map;
 
 /**
  * F8 인큐 자재: 품목·단가, 매입 입고, 업체 결제, 회원 출고, 회원 미수금·업체 미지급금, 재고 실사.
- * 회원 출고는 정산(F5)이 확정될 때 기타 공제로 차감되고(settlement_id 연결), 직접 납부로 표시하면 공제하지 않는다.
+ * 회원 출고는 수량(박스)만 관리한다. 정산(F5)에서 정산 기간에 낸 애호박 개수만큼의 인큐 장수를 장당 단가로 기타 공제하며
+ * (incu_deduction 에 장수를 기록), 직접 납부로 표시하면 공제하지 않는다.
  * 금액이 바뀌는 입력은 audit_log 에 남긴다.
  */
 @Service
@@ -270,20 +271,27 @@ public class IncuService {
     // ───────────────────────── 회원 출고 ─────────────────────────
 
     public record Issue(long id, long itemId, String itemName, long memberId, int memberNo, String memberName, LocalDate issueDate,
-                        int qty, long unitPrice, long amount, boolean paidDirect, Long settlementId) {}
+                        int qty, long unitPrice, long amount, boolean paidDirect, Long settlementId,
+                        long deductedSheets, long totalSheets) {}
 
     public record IssueInput(Long itemId, Long memberId, LocalDate issueDate, Integer qty, Long unitPrice, Boolean paidDirect) {}
 
     public List<Issue> issues(Long memberId, LocalDate from, LocalDate to) {
         return jdbc.sql("""
-                SELECT x.id, x.item_id, i.name, x.member_id, m.member_no, m.name, x.issue_date, x.boxes, x.unit_price, x.amount, x.paid_direct, x.settlement_id
+                SELECT x.id, x.item_id, i.name, x.member_id, m.member_no, m.name, x.issue_date, x.boxes, x.unit_price, x.amount, x.paid_direct,
+                       COALESCE((SELECT MAX(d.settlement_id) FROM incu_deduction d JOIN settlement s ON s.id = d.settlement_id
+                                  WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), x.settlement_id),
+                       CASE WHEN x.settlement_id IS NOT NULL THEN x.boxes * i.sheets_per_box
+                            ELSE COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d JOIN settlement s ON s.id = d.settlement_id
+                                            WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END,
+                       x.boxes * i.sheets_per_box
                   FROM material_issue x JOIN material_item i ON i.id = x.item_id JOIN member m ON m.id = x.member_id
                  WHERE (:m IS NULL OR x.member_id = :m) AND x.issue_date BETWEEN :f AND :t
                  ORDER BY x.issue_date DESC, x.id DESC
                 """).param("m", memberId).param("f", from == null ? LocalDate.of(2000, 1, 1) : from).param("t", to == null ? FAR : to)
                 .query((rs, n) -> new Issue(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getInt(5), rs.getString(6),
                         rs.getDate(7).toLocalDate(), rs.getInt(8), rs.getLong(9), rs.getLong(10), rs.getBoolean(11),
-                        rs.getObject(12) == null ? null : rs.getLong(12))).list();
+                        rs.getObject(12) == null ? null : rs.getLong(12), rs.getLong(13), rs.getLong(14))).list();
     }
 
     /** 회원 출고. 단가를 비우면 그날의 판매 단가(다음 출고부터 새 단가), 직접 입력하면 그 값을 쓴다. 정산에서 기타 공제로 차감된다. */
@@ -384,11 +392,17 @@ public class IncuService {
     public record Overview(List<Item> items, List<Receivable> receivables, long receivableTotal, List<Payable> payables, long payableTotal) {}
 
     public Overview overview(LocalDate today) {
+        // 미수금 = 아직 공제하지 않은 인큐 잔량(장) × 장당 단가(출고 때의 박스 단가 ÷ 매수), 합계에서 원 미만 버림
         var receivables = jdbc.sql("""
-                SELECT m.id, m.member_no, m.name, m.status = 'WITHDRAWN', COUNT(*), SUM(x.amount)
-                  FROM material_issue x JOIN member m ON m.id = x.member_id
-                 WHERE x.paid_direct = FALSE AND x.settlement_id IS NULL
-                 GROUP BY m.id, m.member_no, m.name, m.status, m.sort_order ORDER BY m.sort_order, m.member_no
+                SELECT t.id, t.member_no, t.name, t.withdrawn, COUNT(*), FLOOR(SUM(t.rem * t.unit_price / t.spb))
+                  FROM (SELECT m.id, m.member_no, m.name, m.sort_order, m.status = 'WITHDRAWN' AS withdrawn, x.unit_price, i.sheets_per_box AS spb,
+                               CASE WHEN x.settlement_id IS NOT NULL THEN 0
+                                    ELSE x.boxes * i.sheets_per_box - COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d
+                                          JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END AS rem
+                          FROM material_issue x JOIN member m ON m.id = x.member_id JOIN material_item i ON i.id = x.item_id
+                         WHERE x.paid_direct = FALSE) t
+                 WHERE t.rem > 0
+                 GROUP BY t.id, t.member_no, t.name, t.withdrawn, t.sort_order ORDER BY t.sort_order, t.member_no
                 """).query((rs, n) -> new Receivable(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getBoolean(4), rs.getInt(5), rs.getLong(6))).list();
         var payables = jdbc.sql("""
                 SELECT s.supplier,

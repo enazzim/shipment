@@ -1,3 +1,4 @@
+import type { IncuAlloc, IncuRemain } from './incuDeduction';
 import { addDays } from './date';
 
 // 인큐 자재(F8): 서버 IncuRules / IncuService 와 같은 규칙. 데모 모드(IncuStore)와 화면 미리 검사용.
@@ -21,6 +22,8 @@ export interface PaymentInput { supplier: string; payDate: string; amount: numbe
 export interface Issue {
   id: number; itemId: number; itemName: string; memberId: number; memberNo: number; memberName: string; issueDate: string;
   qty: number; unitPrice: number; amount: number; paidDirect: boolean; settlementId: number | null;
+  /** 정산에서 공제한 인큐 장수 / 이 출고분의 전체 장수(박스 × 매수) */
+  deductedSheets: number; totalSheets: number;
 }
 export interface IssueInput { itemId: number; memberId: number; issueDate: string; qty: number; unitPrice: number | null; paidDirect: boolean }
 export interface Stocktake { id: number; itemId: number; itemName: string; countDate: string; bookQty: number; actualQty: number; diff: number; memo: string | null }
@@ -107,6 +110,7 @@ export class IncuStore {
   private purchases: Omit<Purchase, 'itemName' | 'supplier'>[] = [];
   private payments: Payment[] = [];
   private issues: RawIssue[] = [];
+  private deductions: { settlementId: number; issueId: number; sheets: number }[] = [];
   private takes: Omit<Stocktake, 'itemName' | 'diff'>[] = [];
   private seq = { item: 5, price: 1, purchase: 1, payment: 1, issue: 1, take: 1 };
 
@@ -233,9 +237,17 @@ export class IncuStore {
     this.payments = this.payments.filter(p => p.id !== id);
   }
 
+  private deductedOf(issueId: number): number { return this.deductions.filter(d => d.issueId === issueId).reduce((s, d) => s + d.sheets, 0); }
+  private totalSheets(i: RawIssue): number { return i.qty * this.itemOf(i.itemId).sheetsPerBox; }
+  /** 아직 공제하지 않은 장수(직접 납부 표시한 출고분은 0이 아니어도 공제하지 않으므로 호출하는 쪽에서 거른다) */
+  private remainingOf(i: RawIssue): number { return Math.max(0, this.totalSheets(i) - this.deductedOf(i.id)); }
+
   private issueView(i: RawIssue): Issue {
     const m = this.members().find(x => x.id === i.memberId);
-    return { ...i, itemName: this.itemOf(i.itemId).name, memberNo: m?.memberNo ?? 0, memberName: m?.name ?? '' };
+    const mine = this.deductions.filter(d => d.issueId === i.id);
+    return { ...i, itemName: this.itemOf(i.itemId).name, memberNo: m?.memberNo ?? 0, memberName: m?.name ?? '',
+      settlementId: mine.length ? Math.max(...mine.map(d => d.settlementId)) : null,
+      deductedSheets: mine.reduce((s, d) => s + d.sheets, 0), totalSheets: this.totalSheets(i) };
   }
 
   listIssues(memberId?: number | null, from?: string, to?: string): Issue[] {
@@ -264,13 +276,13 @@ export class IncuStore {
 
   deleteIssue(id: number): void {
     const x = this.rawIssue(id);
-    if (x.settlementId != null) throw new Error('이미 정산에서 차감된 출고입니다. 정산을 취소하거나 재정산한 뒤에 지워 주세요');
+    if (this.deductedOf(x.id) > 0) throw new Error('이미 정산에서 차감된 출고입니다. 정산을 취소하거나 재정산한 뒤에 지워 주세요');
     this.issues = this.issues.filter(i => i.id !== id);
   }
 
   setPaidDirect(id: number, paid: boolean): void {
     const x = this.rawIssue(id);
-    if (x.settlementId != null) throw new Error('이미 정산에서 차감된 출고라 바꿀 수 없습니다');
+    if (this.deductedOf(x.id) > 0) throw new Error('이미 정산에서 차감된 출고라 바꿀 수 없습니다');
     x.paidDirect = paid;
   }
 
@@ -297,13 +309,17 @@ export class IncuStore {
   }
 
   overview(): IncuOverview {
-    const open = this.issues.filter(i => !i.paidDirect && i.settlementId == null);
+    // 미수금 = 아직 공제하지 않은 인큐 잔량(장) × 장당 단가(출고 때의 박스 단가 ÷ 매수), 합계에서 원 미만 버림
+    const open = this.issues.filter(i => !i.paidDirect && this.remainingOf(i) > 0);
     const byMember = new Map<number, Receivable>();
+    const exact = new Map<number, bigint>();
     for (const i of open) {
       const m = this.members().find(x => x.id === i.memberId);
       const cur = byMember.get(i.memberId) ?? { memberId: i.memberId, memberNo: m?.memberNo ?? 0, memberName: m?.name ?? '', withdrawn: m?.status === 'WITHDRAWN', count: 0, amount: 0 };
-      cur.count++; cur.amount += i.amount; byMember.set(i.memberId, cur);
+      cur.count++; byMember.set(i.memberId, cur);
+      exact.set(i.memberId, (exact.get(i.memberId) ?? 0n) + (BigInt(this.remainingOf(i)) * BigInt(i.unitPrice) * 10_000_000_000n) / BigInt(this.itemOf(i.itemId).sheetsPerBox));
     }
+    byMember.forEach((r, id) => { r.amount = Number((exact.get(id) ?? 0n) / 10_000_000_000n); });
     const sortOf = (id: number) => this.members().find(x => x.id === id)?.sortOrder ?? 0;
     const receivables = [...byMember.values()].sort((a, b) => sortOf(a.memberId) - sortOf(b.memberId) || a.memberNo - b.memberNo);
     const payables = [...new Set(this.items.map(i => i.supplier))].sort().map(supplier => {
@@ -317,28 +333,33 @@ export class IncuStore {
 
   // ── 정산 연동(데모 정산이 사용) ──
 
-  /** 정산에서 공제할 출고: 직접 납부가 아니고 아직 차감 전. 재정산 미리보기이면 되돌릴 정산이 차감했던 것도 포함 */
-  deductible(memberId: number, revertSettlementId?: number): Issue[] {
+  /** 정산에서 공제할 인큐 잔량: 직접 납부가 아닌 출고분을 먼저 가져간 순서대로. 재정산 미리보기이면 되돌릴 정산이 공제했던 장수는 잔량으로 본다. */
+  remains(memberId: number, revertSettlementId?: number): IncuRemain[] {
     return this.issues
-      .filter(i => i.memberId === memberId && !i.paidDirect && (i.settlementId == null || (revertSettlementId != null && i.settlementId === revertSettlementId)))
-      .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id - b.id).map(i => this.issueView(i));
+      .filter(i => i.memberId === memberId && !i.paidDirect)
+      .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id - b.id)
+      .map(i => {
+        const reverted = this.deductions.filter(d => d.issueId === i.id && d.settlementId === revertSettlementId).reduce((s, d) => s + d.sheets, 0);
+        return { issueId: i.id, remainingSheets: this.remainingOf(i) + reverted, boxPrice: i.unitPrice, sheetsPerBox: this.itemOf(i.itemId).sheetsPerBox };
+      });
   }
 
-  /** 정산 메모 문구: "청우 3타공 3박스" */
-  static memo(i: Issue, items: IncuItem[]): string {
-    const it = items.find(x => x.id === i.itemId);
-    return [it?.supplier, it?.perforation, `${i.qty}박스`].filter(Boolean).join(' ');
+  /** 정산이 확정되면 공제한 장수를 기록한다 */
+  addDeductions(settlementId: number, allocs: IncuAlloc[]): void {
+    allocs.forEach(a => this.deductions.push({ settlementId, issueId: a.issueId, sheets: a.sheets }));
   }
 
-  link(ids: number[], settlementId: number): void {
-    this.issues.forEach(i => { if (ids.includes(i.id)) i.settlementId = settlementId; });
-  }
-
+  /** 정산을 취소하거나 재정산하면 그 정산이 공제했던 장수를 되돌린다 */
   release(settlementId: number): void {
-    this.issues.forEach(i => { if (i.settlementId === settlementId) i.settlementId = null; });
+    this.deductions = this.deductions.filter(d => d.settlementId !== settlementId);
   }
 
+  /** 아직 공제하지 않은 인큐 미수금(원 미만 버림) */
   unpaidFor(memberId: number): number {
-    return this.issues.filter(i => i.memberId === memberId && !i.paidDirect && i.settlementId == null).reduce((s, i) => s + i.amount, 0);
+    let exact = 0n;
+    for (const i of this.issues.filter(x => x.memberId === memberId && !x.paidDirect)) {
+      exact += (BigInt(this.remainingOf(i)) * BigInt(i.unitPrice) * 10_000_000_000n) / BigInt(this.itemOf(i.itemId).sheetsPerBox);
+    }
+    return Number(exact / 10_000_000_000n);
   }
 }

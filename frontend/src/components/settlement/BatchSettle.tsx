@@ -5,7 +5,7 @@ import { StatementView } from '../StatementView';
 import { MemberAdjust } from './MemberAdjust';
 import { docFromPreview } from '../../domain/statement';
 import { won } from '../../domain/settlement';
-import { emptyOpt, groupPendingByDate, selectedReceiptIds, toMemberOption, type MemberOpt } from '../../domain/settlementFlow';
+import { emptyOpt, feeText, groupPendingByDate, selectedReceiptIds, toMemberOption, type MemberOpt } from '../../domain/settlementFlow';
 import { localToday as today } from '../../domain/date';
 
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
@@ -203,7 +203,7 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
                 <h3>{pickedPreview.memberNo}. {pickedPreview.memberName} 기타 공제</h3>
                 <MemberAdjust lines={pickedPreview.result.lines} opt={optOf(pickedPreview.memberId)} onChange={o => setOpt(pickedPreview.memberId, o)}
                   defaultFee={chargeFee} defaultIncu={includeIncu} suppliesMenu={suppliesMenu}
-                  feeText={pickedPreview.result.deductions.find(d => d.type === 'MEMBERSHIP_FEE')?.memo ?? null} />
+                  feeText={feeText(pickedPreview.unpaidFeeMonths, pickedPreview.unpaidFeeAmount)} />
               </div>
             )}
 

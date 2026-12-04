@@ -2,6 +2,7 @@ package kr.hwangso.settle.settlement;
 
 import kr.hwangso.settle.common.AuditLog;
 import kr.hwangso.settle.domain.settlement.*;
+import kr.hwangso.settle.incu.IncuDeduction;
 import kr.hwangso.settle.master.MasterRepository;
 import kr.hwangso.settle.master.Outlet;
 import kr.hwangso.settle.member.Member;
@@ -81,7 +82,8 @@ public class SettlementService {
                           LocalDate auctionFrom, LocalDate auctionTo,
                           Map<String, Long> appliedPrices, Map<String, String> priceSource,
                           SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous,
-                          List<String> notices, List<SortDay> days) {}
+                          List<String> notices, List<SortDay> days, long unpaidFeeMonths, long unpaidFeeAmount) {}
+    // unpaidFeeMonths·unpaidFeeAmount = 회비 공제를 켜지 않아도 보여 주는 '미차감 회비'(정산 화면의 "미차감 2개월 60,000원")
     // warnings = 확정을 막는 문제(시세 없음 등), notices = 참고용 안내(확정은 막지 않는다)
 
     /** 정산 대기 선별 건. lines = 출고처 줄 수, sortedBoxes = 환산 박스 합. */
@@ -160,8 +162,8 @@ public class SettlementService {
     private record Ctx(Member member, LocalDate periodFrom, LocalDate periodTo, LocalDate settleDate,
                        LocalDate auctionFrom, LocalDate auctionTo, SettlementInput input, Map<String, Long> prices,
                        Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices,
-                       List<Long> incuIssueIds, List<Long> carryIds, String feeMonthAfter, Set<String> excluded,
-                       List<SortDay> days, long anchorReceiptId) {}
+                       List<IncuDeduction.Alloc> incuAllocs, List<Long> carryIds, String feeMonthAfter, Set<String> excluded,
+                       List<SortDay> days, long anchorReceiptId, long unpaidFeeMonths, long unpaidFeeAmount) {}
 
     /**
      * 미리보기. 이미 확정된 정산(재정산)은 확정할 때와 똑같은 금액이 보이도록, 이전 판의 효과(이월·회비 월·인큐 연결)를
@@ -197,7 +199,8 @@ public class SettlementService {
         }).orElse(null);
         return new Preview(ids(req), c.member().id(), c.member().name(), c.member().memberNo(),
                 c.periodFrom(), c.periodTo(), c.settleDate(), c.auctionFrom(), c.auctionTo(),
-                c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices(), c.days());
+                c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices(), c.days(),
+                c.unpaidFeeMonths(), c.unpaidFeeAmount());
     }
 
     private Ctx build(PreviewRequest req) {
@@ -294,26 +297,31 @@ public class SettlementService {
         // 기타 공제
         List<ExtraDeduction> extras = new ArrayList<>();
         String feeMonthAfter = null;
+        YearMonth settleMonth = YearMonth.from(settleDate);
+        YearMonth lastFee = member.lastFeeMonth() != null
+                ? YearMonth.parse(member.lastFeeMonth())
+                : YearMonth.from(member.joinedAt()).minusMonths(1);
+        MembershipFeePolicy feePolicy = new MembershipFeePolicy(master.membershipFee(settleDate));
+        long unpaidFeeMonths = feePolicy.unpaidMonths(lastFee, settleMonth);
         if (req.chargeFee()) {
-            YearMonth settleMonth = YearMonth.from(settleDate);
-            YearMonth last = member.lastFeeMonth() != null
-                    ? YearMonth.parse(member.lastFeeMonth())
-                    : YearMonth.from(member.joinedAt()).minusMonths(1);
-            ExtraDeduction fee = new MembershipFeePolicy(master.membershipFee(settleDate)).deduction(last, settleMonth);
+            ExtraDeduction fee = feePolicy.deduction(lastFee, settleMonth);
             if (fee != null) { extras.add(fee); feeMonthAfter = settleMonth.toString(); }
         }
 
         record Item(long id, long amount, String memo) {}
-        List<Item> incu = req.includeIncu() ? jdbc.sql("""
-                SELECT mi.id, mi.amount, CONCAT_WS(' ', it.supplier, it.perforation, CONCAT(mi.boxes, '박스'))
-                  FROM material_issue mi JOIN material_item it ON it.id = mi.item_id
-                 WHERE mi.member_id = :m AND mi.paid_direct = FALSE AND mi.settlement_id IS NULL
-                 ORDER BY mi.issue_date
-                """).param("m", member.id())
-                .query((rs, i) -> new Item(rs.getLong(1), rs.getLong(2), rs.getString(3))).list() : List.of();
-        if (!incu.isEmpty()) {
-            long sum = incu.stream().mapToLong(Item::amount).sum();
-            extras.add(new ExtraDeduction(DeductionType.INCU, "인큐 " + String.join(", ", incu.stream().map(Item::memo).toList()), sum));
+        // 인큐: 낸 애호박 개수(환산 박스 × 20) = 쓴 인큐 장수. 장당 단가(박스 단가 ÷ 매수)로, 가져간 잔량까지만 공제한다.
+        List<IncuDeduction.Alloc> incuAllocs = List.of();
+        if (req.includeIncu()) {
+            long boxes = lines.stream().mapToLong(OutletLine::boxes).sum();
+            IncuDeduction.Result inc = IncuDeduction.compute(IncuDeduction.pieces(boxes), incuRemains(member.id()));
+            if (inc.sheets() > 0) {
+                extras.add(new ExtraDeduction(DeductionType.INCU, "인큐 %,d장(애호박 %,d개)".formatted(inc.sheets(), inc.pieces()), inc.amount()));
+                incuAllocs = inc.allocs();
+            }
+            if (inc.sheets() > 0 && inc.uncovered() > 0) {
+                notices.add("인큐 잔량이 모자라 애호박 %,d개 중 %,d개분(%,d장)만 공제했습니다. 가져간 인큐보다 많이 출하했는지 확인해 주세요."
+                        .formatted(inc.pieces(), inc.sheets(), inc.sheets()));
+            }
         }
 
         List<Item> carries = jdbc.sql("""
@@ -332,8 +340,21 @@ public class SettlementService {
         List<SortDay> days = daysQty.entrySet().stream().map(e -> new SortDay(e.getKey(), e.getValue())).toList();
         return new Ctx(member, periodFrom, periodTo, settleDate, auctionFrom, auctionTo, input, applied, source,
                 master.rateSnapshot(settleDate), warnings, notices,
-                incu.stream().map(Item::id).toList(), carries.stream().map(Item::id).toList(), feeMonthAfter, excluded,
-                days, heads.get(0).id());
+                incuAllocs, carries.stream().map(Item::id).toList(), feeMonthAfter, excluded,
+                days, heads.get(0).id(), unpaidFeeMonths, unpaidFeeMonths * master.membershipFee(settleDate));
+    }
+
+    /** 회원이 가져간 인큐 중 아직 공제하지 않은 장수(먼저 가져간 순서). 직접 납부로 표시한 출고분은 뺀다. */
+    private List<IncuDeduction.Remain> incuRemains(long memberId) {
+        return jdbc.sql("""
+                SELECT x.id, x.boxes * it.sheets_per_box - COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d
+                           JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0),
+                       x.unit_price, it.sheets_per_box
+                  FROM material_issue x JOIN material_item it ON it.id = x.item_id
+                 WHERE x.member_id = :m AND x.paid_direct = FALSE AND x.settlement_id IS NULL
+                 ORDER BY x.issue_date, x.id
+                """).param("m", memberId)
+                .query((rs, i) -> new IncuDeduction.Remain(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getInt(4))).list();
     }
 
     // ───── 확정(재정산 포함) ─────
@@ -345,6 +366,7 @@ public class SettlementService {
 
     /** 정산의 효과(인큐 연결·이월 차감·회비 월)를 되돌린다. 그 회원의 가장 최근 정산에만 쓴다. */
     private void revertEffects(Row p) {
+        jdbc.sql("DELETE FROM incu_deduction WHERE settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("UPDATE material_issue SET settlement_id = NULL WHERE settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("UPDATE carry_over SET applied_settlement_id = NULL WHERE applied_settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("DELETE FROM carry_over WHERE from_settlement_id = :id AND applied_settlement_id IS NULL").param("id", p.id()).update();
@@ -429,9 +451,9 @@ public class SettlementService {
                     .param("q", d.qty()).param("u", d.unitPrice()).param("a", d.amount()).update();
         }
 
-        if (!c.incuIssueIds().isEmpty())
-            jdbc.sql("UPDATE material_issue SET settlement_id = :s WHERE id IN (:ids)")
-                    .param("s", sid).param("ids", c.incuIssueIds()).update();
+        for (IncuDeduction.Alloc a : c.incuAllocs())
+            jdbc.sql("INSERT INTO incu_deduction (settlement_id, issue_id, sheets) VALUES (:s, :i, :n)")
+                    .param("s", sid).param("i", a.issueId()).param("n", a.sheets()).update();
         if (!c.carryIds().isEmpty())
             jdbc.sql("UPDATE carry_over SET applied_settlement_id = :s WHERE id IN (:ids)")
                     .param("s", sid).param("ids", c.carryIds()).update();
