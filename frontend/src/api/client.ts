@@ -110,7 +110,7 @@ export interface Api {
   cancelSettlement(id: number, reason: string): Promise<void>;
   /** 정산일 기간의 정산 내역. includeOld 이면 대체·취소된 판도 */
   settlements(from: string, to: string, opts?: { memberId?: number; includeOld?: boolean }): Promise<SettlementListed[]>;
-  /** 이체 목록(정산일 기준, 입금일은 그 다음 날) */
+  /** 입금 처리 목록(정산일 기준). 은행 대량이체용 엑셀은 없다(v1.6) */
   transfers(settleDate: string): Promise<TransferRow[]>;
   markAllTransferred(settleDate: string): Promise<{ marked: number }>;
   setSent(id: number, on: boolean): Promise<void>;
@@ -243,8 +243,6 @@ export const reportXlsxUrl = {
   byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
 };
 
-/** 이체 목록 엑셀 주소(인터넷뱅킹 대량이체용. onlyPending 이면 이체 완료 표시된 건은 뺀다) */
-export const transfersXlsxUrl = (date: string, onlyPending: boolean) => '/api/settlements/transfers.xlsx' + q({ date, onlyPending });
 
 /** 장부 엑셀 내려받기 주소 */
 export const ledgerXlsxUrl = {
@@ -803,7 +801,7 @@ export function demoApi(): Api {
     if (b.status !== 'CONFIRMED') throw new Error('이미 취소된 일괄 정산입니다');
     const rows = settlements.filter(s => s.batchId === batchId && s.status === 'CONFIRMED').sort((a, b2) => b2.id - a.id);
     const paid = rows.filter(s => s.transferred).map(s => { const m = MEMBERS.find(x => x.id === s.memberId)!; return `${m.memberNo}번 ${m.name}`; });
-    if (paid.length) throw new Error(`입금 처리가 끝난 정산이 있어 묶음 전체를 취소할 수 없습니다(${paid.join(', ')}). 이체 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.`);
+    if (paid.length) throw new Error(`입금 처리가 끝난 정산이 있어 묶음 전체를 취소할 수 없습니다(${paid.join(', ')}). 입금 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.`);
     for (const s of rows) { const later = laterConfirmed(s); if (later) throw new Error(blockedText(later.id)); }
     for (const s of rows) {
       revertDemo(s);
@@ -1017,7 +1015,7 @@ export function demoApi(): Api {
         const idx = receipts.findIndex(x => x.memberId === row.memberId && x.date === date && x.seq === seq);
         const cur = idx >= 0 ? receipts[idx] : undefined;
         if (cur && isLocked(cur.id)) {
-          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameMemo(cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 이체 목록에서 '이체 완료' 표시를 풀거나, 재정산으로 고쳐 주세요`);
+          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameMemo(cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 입금 처리에서 '입금 완료' 표시를 풀거나, 재정산으로 고쳐 주세요`);
           continue;
         }
         if (!cur && isEmptyRow(row)) continue;

@@ -525,7 +525,7 @@ public class SettlementService {
         }
         if (!paid.isEmpty()) {
             throw new IllegalStateException("입금 처리가 끝난 정산이 있어 묶음 전체를 취소할 수 없습니다(" + String.join(", ", paid)
-                    + "). 이체 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.");
+                    + "). 입금 완료 표시를 먼저 풀거나, 그 회원만 재정산으로 고쳐 주세요.");
         }
         for (Row r : rows) ensureLatest(r);
         for (Row r : rows) cancelRow(r, reason);

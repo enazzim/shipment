@@ -33,7 +33,7 @@ export const ENTITY_LABEL: Record<string, string> = {
   BACKUP: '백업·복구', BACKUP_SETTINGS: '백업 설정', AUTH: '로그인',
 };
 export const ACTION_LABEL: Record<string, string> = {
-  CREATE: '추가', UPDATE: '수정', DELETE: '삭제', MOVE: '순서 변경', CONFIRM: '확정', RESETTLE: '재정산', CANCEL: '취소', TRANSFERRED: '이체 완료', TRANSFER_UNDONE: '이체 완료 취소',
+  CREATE: '추가', UPDATE: '수정', DELETE: '삭제', MOVE: '순서 변경', CONFIRM: '확정', RESETTLE: '재정산', CANCEL: '취소', TRANSFERRED: '입금 완료', TRANSFER_UNDONE: '입금 완료 취소',
   PAID_DIRECT: '직접 납부', MANUAL: '지금 백업', AUTO: '자동 백업', PRERESTORE: '복구 전 백업', RESTORE: '복구', PASSWORD_SET: '비밀번호 설정', PASSWORD_CHANGED: '비밀번호 변경', LOGIN_FAILED: '로그인 실패',
 };
 export const entityLabel = (e: string) => ENTITY_LABEL[e] ?? e;

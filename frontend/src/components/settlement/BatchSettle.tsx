@@ -99,12 +99,12 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
           </tbody>
         </table>
         <div className="toolbar">
-          <button className="primary" onClick={() => onGo('transfer')}>이체 목록 보기</button>
+          <button className="primary" onClick={() => onGo('transfer')}>입금 처리 보기</button>
           <button onClick={() => onGo('print')}>정산서 출력</button>
           <button onClick={() => onGo('history')}>확정 내역(재정산·취소)</button>
           <button onClick={() => setResult(null)}>새 정산 시작</button>
         </div>
-        <p className="hint">입금(이체 완료) 처리를 하면 그 정산에 포함된 선별 수량은 고칠 수 없게 잠깁니다. 입금 전에는 선별을 고칠 수 있고, 고치면 그 회원 정산에 '재정산 필요'가 표시됩니다.</p>
+        <p className="hint">입금 완료 처리를 하면 그 정산에 포함된 선별 수량은 고칠 수 없게 잠깁니다. 입금 전에는 선별을 고칠 수 있고, 고치면 그 회원 정산에 '재정산 필요'가 표시됩니다.</p>
       </div>
     );
   }

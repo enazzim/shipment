@@ -162,7 +162,7 @@ public class ReceiptService {
             if (existing.isPresent() && "SETTLED".equals(existing.get().status())) {
                 if (!ReceiptRules.sameOverRequested(stored, storedPacking, row)
                         || !ReceiptRules.sameMemo(storedMemo, row)) {
-                    throw new IllegalArgumentException("%s 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 이체 목록에서 '이체 완료' 표시를 풀거나, 재정산으로 고쳐 주세요"
+                    throw new IllegalArgumentException("%s 님의 선별은 입금 처리까지 끝나 바꿀 수 없습니다. 정산의 입금 처리에서 '입금 완료' 표시를 풀거나, 재정산으로 고쳐 주세요"
                             .formatted(active.get(row.memberId())));
                 }
                 continue;

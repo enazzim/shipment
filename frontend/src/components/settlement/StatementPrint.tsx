@@ -77,10 +77,6 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
     } catch (e) { setError(msgOf(e)); }
   };
 
-  const toggleSent = async (r: SettlementListed, on: boolean) => {
-    try { await api.setSent(r.id, on); await load(); } catch (e) { setError(msgOf(e)); }
-  };
-
   return (
     <div className="statement-tab">
       <div className="no-print">
@@ -98,7 +94,7 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
             <table className="form" aria-label="정산서 목록">
               <thead><tr>
                 <th><input type="checkbox" aria-label="정산서 전체 선택" checked={allChecked} onChange={e => setChecked(e.target.checked ? rows.map(r => r.id) : [])} /></th>
-                <th>회원</th><th>선별 기간</th><th>입금액</th><th>카톡 발송</th><th></th>
+                <th>회원</th><th>선별 기간</th><th>입금액</th><th></th>
               </tr></thead>
               <tbody>
                 {rows.map(r => (
@@ -108,7 +104,6 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
                     <th><button className="link" onClick={() => { setViewId(r.id); setMsg(''); }}>{r.memberNo}. {r.memberName}</button></th>
                     <td>{r.periodFrom === r.periodTo ? r.periodFrom : `${r.periodFrom} ~ ${r.periodTo}`}{r.revision > 1 ? ` (${r.revision}판)` : ''}</td>
                     <td className="num">{won(r.payout)}</td>
-                    <td><input type="checkbox" aria-label={`${r.memberName} 카톡 발송`} checked={r.sent} onChange={e => void toggleSent(r, e.target.checked)} /></td>
                     <td>{canExport && (<>
                       <a href={statementFileUrl(r.id, 'pdf', issuer)} download>PDF</a>{' '}
                       <a href={statementFileUrl(r.id, 'png', issuer)} download>이미지</a>{' '}
@@ -116,7 +111,7 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
                     </>)}</td>
                   </tr>
                 ))}
-                {!rows.length && <tr><td colSpan={6} className="empty">이 정산일에 확정된 정산이 없습니다</td></tr>}
+                {!rows.length && <tr><td colSpan={5} className="empty">이 정산일에 확정된 정산이 없습니다</td></tr>}
               </tbody>
             </table>
 
@@ -134,7 +129,7 @@ export function StatementPrint({ api, focus, onFocusDone }: { api: Api; focus: {
                 <a className="btn" aria-disabled={!rows.length} href={rows.length ? statementsUrl(ids, `${fmt}-zip` as 'png-zip' | 'pdf-zip' | 'xlsx-zip', issuer) : undefined} download>ZIP 으로 받기</a>
               </div>
             ) : <p className="hint">데모 모드에서는 인쇄만 가능합니다. 서버에 연결하면 PDF·이미지·엑셀 저장이 됩니다.</p>}
-            <p className="hint">저장한 이미지·PDF 는 PC 카톡 채팅방에 끌어다 놓아 회원에게 보내세요. 보낸 뒤 '카톡 발송' 에 표시해 두면 빠뜨린 회원을 알 수 있습니다.</p>
+            <p className="hint">정산서는 선택해서 바로 인쇄하거나, PDF·이미지·엑셀 파일로 저장할 수 있습니다.</p>
           </div>
 
           <div>

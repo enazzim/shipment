@@ -49,7 +49,7 @@ export function SettlementHistory({ api, onResettle, onStatement }: { api: Api; 
         <label className="check"><input type="checkbox" checked={includeOld} onChange={e => setIncludeOld(e.target.checked)} /> 이전 판·취소된 정산도 보기</label>
       </div>
       <table className="form" aria-label="확정 내역">
-        <thead><tr><th>회원</th><th>선별 기간</th><th>정산일</th><th>판</th><th>입금액</th><th>이체</th><th>상태</th><th>사유</th><th></th></tr></thead>
+        <thead><tr><th>회원</th><th>선별 기간</th><th>정산일</th><th>판</th><th>입금액</th><th>보낼 금액</th><th>상태</th><th>사유</th><th></th></tr></thead>
         <tbody>
           {rows.map(s => (
             <tr key={s.id} className={s.status === 'CONFIRMED' ? undefined : 'old'}>
@@ -84,7 +84,7 @@ export function SettlementHistory({ api, onResettle, onStatement }: { api: Api; 
       )}
       {cancelBatchId != null && (
         <div className="confirm-box" role="alertdialog">
-          <p>일괄 정산 {cancelBatchId}번에 속한 <b>모든 회원의 정산</b>을 한꺼번에 취소하고 선별분을 미정산으로 되돌립니다. 입금(이체 완료) 처리된 정산이 하나라도 있으면 취소할 수 없습니다.</p>
+          <p>일괄 정산 {cancelBatchId}번에 속한 <b>모든 회원의 정산</b>을 한꺼번에 취소하고 선별분을 미정산으로 되돌립니다. 입금 완료 처리된 정산이 하나라도 있으면 취소할 수 없습니다.</p>
           <label className="block">취소 사유 (필수) <input value={reason} maxLength={200} onChange={e => setReason(e.target.value)} /></label>
           <button className="primary" disabled={!reason.trim()} onClick={() => void cancelBatch(cancelBatchId)}>묶음 전체 취소</button>
           <button onClick={() => setCancelBatchId(null)}>돌아가기</button>

@@ -54,7 +54,7 @@ export function ResettlePanel({ api, target, suppliesMenu, onDone, onCancel }: {
   const confirm = async () => {
     try {
       const { settlementId } = await api.confirm(request());
-      onDone(`재정산을 확정했습니다 (번호 ${settlementId}). 이체 목록에서 차액을 확인하세요.`);
+      onDone(`재정산을 확정했습니다 (번호 ${settlementId}). 입금 처리 화면에서 보낼 차액을 확인하세요.`);
     } catch (e) { setAsking(false); setError(msgOf(e)); }
   };
 
