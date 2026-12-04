@@ -254,8 +254,8 @@ public class MasterAdminService {
 
     public Settings settings() {
         return new Settings(
-                master.setting("commission.rounding", "TEN_HALF_UP"),
-                master.setting("avgprice.rounding", "TEN_DOWN"),
+                master.setting("commission.rounding", "NONE"),
+                master.setting("avgprice.rounding", "NONE"),
                 Integer.parseInt(master.setting("avgprice.window.days", "7")),
                 RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES))),
                 !"false".equals(master.setting("menu.supplies", "true")));   // 소모품(인큐·종이박스) 메뉴 표시 — 데이터·미수금은 그대로

@@ -159,10 +159,10 @@ export function rateStatuses(rows: RateRow[], today: string): Map<number, RateSt
 export interface RoundingOption { value: string; label: string }
 
 export const ROUNDING_OPTIONS: RoundingOption[] = [
+  { value: 'NONE', label: '원 미만 버림 (기본)' },
   { value: 'TEN_HALF_UP', label: '1원 자리에서 반올림 → 10원 단위' },
   { value: 'HUNDRED_HALF_UP', label: '10원 자리에서 반올림 → 100원 단위' },
   { value: 'TEN_DOWN', label: '10원 미만 절사' },
-  { value: 'NONE', label: '끝수 처리 없음' },
 ];
 
 /** 설정값(끝수 처리 방식) → 계산 규칙. 서버 MasterRepository.rounding 과 같은 대응 */
@@ -170,8 +170,8 @@ export function roundingRuleOf(option: string): RoundingRule {
   switch (option) {
     case 'HUNDRED_HALF_UP': return { unit: 100, mode: 'HALF_UP' };
     case 'TEN_DOWN': return { unit: 10, mode: 'DOWN' };
-    case 'NONE': return { unit: 1, mode: 'DOWN' };
-    default: return { unit: 10, mode: 'HALF_UP' };
+    case 'TEN_HALF_UP': return { unit: 10, mode: 'HALF_UP' };
+    default: return { unit: 1, mode: 'DOWN' };
   }
 }
 
@@ -181,7 +181,7 @@ export function applyRounding(option: string, n: number): number {
     case 'TEN_HALF_UP': return Math.floor(n / 10 + 0.5) * 10;
     case 'HUNDRED_HALF_UP': return Math.floor(n / 100 + 0.5) * 100;
     case 'TEN_DOWN': return Math.floor(n / 10) * 10;
-    default: return n;
+    default: return Math.floor(n);
   }
 }
 

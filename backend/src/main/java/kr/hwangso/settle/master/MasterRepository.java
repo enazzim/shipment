@@ -72,11 +72,12 @@ public class MasterRepository {
     }
 
     public RoundingRule rounding(String key) {
-        return switch (setting(key, "TEN_HALF_UP")) {
+        // v1.5: 끝수는 원 미만 버림(NONE)이 기본
+        return switch (setting(key, "NONE")) {
             case "TEN_DOWN" -> RoundingRule.TEN_DOWN;
             case "HUNDRED_HALF_UP" -> new RoundingRule(100, RoundingRule.Mode.HALF_UP);
-            case "NONE" -> RoundingRule.NONE;
-            default -> RoundingRule.TEN_HALF_UP;
+            case "TEN_HALF_UP" -> RoundingRule.TEN_HALF_UP;
+            default -> RoundingRule.NONE;
         };
     }
 

@@ -50,14 +50,14 @@ class SettlementCalculatorTest {
     }
 
     @Test
-    @DisplayName("공판장 수수료 7%, 1원 자리 반올림 → 10원 단위")
-    void commissionRoundsHalfUpToTen() {
-        // 61,800 × 0.07 = 4,326 → 4,330
+    @DisplayName("공판장 수수료 7%, 원 미만 버림(v1.5)")
+    void commissionFloorsToWon() {
+        // 61,850 × 0.07 = 4,329.5 → 4,329
         var in = new SettlementInput(List.of(
-                OutletLine.of("SPECIAL1", "1특", MARKET_GRADE, 3, 1, 20_600)), 3, false, List.of());
+                OutletLine.of("SPECIAL1", "1특", MARKET_GRADE, 1, 1, 61_850)), 1, false, List.of());
         var r = calc.calculate(in, rates);
-        assertEquals(61_800, r.salesAmount());
-        assertEquals(4_330, r.deductionOf(DeductionType.COMMISSION));
+        assertEquals(61_850, r.salesAmount());
+        assertEquals(4_329, r.deductionOf(DeductionType.COMMISSION));
     }
 
     @Test
@@ -121,6 +121,20 @@ class SettlementCalculatorTest {
                 new AveragePriceCalculator.AuctionEntry(7, 163_500)), RoundingRule.TEN_DOWN);
         // 393,500 / 17 = 23,147.05 → 23,140
         assertEquals(23_140, avg);
+    }
+
+    @Test
+    @DisplayName("v1.5 끝수: 평균 시세·수수료 모두 원 미만 버림")
+    void v15FloorToWon() {
+        var avg = new AveragePriceCalculator().average(List.of(
+                new AveragePriceCalculator.AuctionEntry(10, 230_000),
+                new AveragePriceCalculator.AuctionEntry(7, 163_500)), RoundingRule.NONE);
+        assertEquals(23_147, avg);     // 393,500 ÷ 17 = 23,147.05
+        assertEquals(24_000, new AveragePriceCalculator().average(List.of(
+                new AveragePriceCalculator.AuctionEntry(40, 920_000),
+                new AveragePriceCalculator.AuctionEntry(40, 1_000_000)), RoundingRule.NONE));   // 계획서 3장 예시
+        assertEquals(4_329, RoundingRule.NONE.apply(new BigDecimal("61850").multiply(new BigDecimal("0.07"))));   // 4,329.5 → 4,329
+        assertEquals(RoundingRule.NONE, RateSnapshot.defaults().commissionRounding());
     }
 
     @Test

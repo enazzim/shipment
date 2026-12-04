@@ -15,6 +15,6 @@ public record RateSnapshot(
         RoundingRule commissionRounding) {
 
     public static RateSnapshot defaults() {
-        return new RateSnapshot(500, 650, 700, new BigDecimal("0.07"), 330, RoundingRule.TEN_HALF_UP);
+        return new RateSnapshot(500, 650, 700, new BigDecimal("0.07"), 330, RoundingRule.NONE);
     }
 }
