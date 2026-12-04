@@ -1,5 +1,5 @@
 import type {
-  GridRow, Issuer, IssuerInput, MasterSettings, Member, MemberHistory, MemberInput, Outlet, OutletAdmin, OutletInput,
+  GridRow, Issuer, IssuerInput, MasterSettings, Member, MemberHistory, MemberImportOptions, MemberImportResult, MemberInput, Outlet, OutletAdmin, OutletInput,
   PendingReceipt, Preview, RateInput, RateMeta, RateRow, ReceiptDay, ReceiptGrid, ExtraDeduction, StatusChangeReq, WithdrawCheck,
   BatchConfirm, BatchPreview, BatchRequest, SettlementListed, TransferRow,
 } from '../domain/types';
@@ -65,6 +65,9 @@ export interface Api {
   memberHistory(id: number): Promise<MemberHistory[]>;
   /** 회원 순서(정산서·목록 순서)를 한 칸 위/아래로. 반장님이 지정한다 */
   moveMember(id: number, dir: 'up' | 'down', includeWithdrawn?: boolean): Promise<void>;
+  /** 회원 명단 엑셀 일괄 등록: 미리보기(저장 안 함)와 등록. 서버 연결 상태에서만 */
+  memberImportPreview(file: File, opts: MemberImportOptions): Promise<MemberImportResult>;
+  memberImportCommit(file: File, opts: MemberImportOptions): Promise<MemberImportResult>;
   markets(): Promise<Market[]>;
   // F2 기준정보
   adminOutlets(): Promise<OutletAdmin[]>;
@@ -271,6 +274,10 @@ export const statementsUrl = (ids: number[], kind: 'pdf' | 'png-zip' | 'pdf-zip'
 const q = (o: Record<string, string | number | boolean>) =>
   '?' + Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
 
+/** 회원 명단 엑셀 양식 주소 */
+export const memberImportTemplateUrl = '/api/member-import/template.xlsx';
+const importQuery = (o: MemberImportOptions) => q({ ...(o.defaultJoinedAt ? { defaultJoinedAt: o.defaultJoinedAt } : {}), ...(o.feeStartMonth ? { feeStartMonth: o.feeStartMonth } : {}) });
+
 export const serverApi: Api = {
   demo: false,
   outlets: () => http('GET', '/api/outlets'),
@@ -283,6 +290,8 @@ export const serverApi: Api = {
   rejoinMember: (id, req) => http('POST', `/api/members/${id}/rejoin`, req),
   memberHistory: id => http('GET', `/api/members/${id}/history`),
   moveMember: (id, dir, includeWithdrawn = false) => http('POST', `/api/members/${id}/move` + q({ dir, includeWithdrawn })),
+  memberImportPreview: (file, opts) => upload('/api/member-import/preview' + importQuery(opts), [file]),
+  memberImportCommit: (file, opts) => upload('/api/member-import/commit' + importQuery(opts), [file]),
   markets: () => http('GET', '/api/markets'),
   adminOutlets: () => http('GET', '/api/master/outlets'),
   createOutlet: i => http('POST', '/api/master/outlets', i),
@@ -897,6 +906,8 @@ export function demoApi(): Api {
       history.get(id)?.push({ status: 'REJOINED', changedAt: req.at, reason: req.reason });
     },
     memberHistory: async id => [...(history.get(id) ?? [])],
+    memberImportPreview: async () => { throw new Error('데모 모드에서는 엑셀 일괄 등록을 쓸 수 없습니다. 서버에 연결하면 됩니다.'); },
+    memberImportCommit: async () => { throw new Error('데모 모드에서는 엑셀 일괄 등록을 쓸 수 없습니다. 서버에 연결하면 됩니다.'); },
     moveMember: async (id, dir, includeWithdrawn = false) => {
       const ordered = [...MEMBERS].sort((a, b) => a.sortOrder - b.sortOrder || a.memberNo - b.memberNo || a.id - b.id);
       movedOrder(ordered, id, dir, includeWithdrawn).forEach((m, i) => { m.sortOrder = i + 1; });

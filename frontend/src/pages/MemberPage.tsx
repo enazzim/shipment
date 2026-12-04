@@ -5,9 +5,11 @@ import { won } from '../domain/settlement';
 import { errorMessage } from '../domain/member';
 import { MemberForm } from '../components/MemberForm';
 import { MemberStatusPanel } from '../components/MemberStatusPanel';
+import { MemberImport } from '../components/MemberImport';
 
 type Mode =
   | { kind: 'new' }
+  | { kind: 'import' }
   | { kind: 'edit'; member: Member }
   | { kind: 'withdraw'; member: Member }
   | { kind: 'rejoin'; member: Member };
@@ -36,11 +38,13 @@ export function MemberPage({ api }: { api: Api }) {
     <section>
       <div className="toolbar">
         <button className="primary" onClick={() => { setMsg(''); setMode({ kind: 'new' }); }}>+ 신규 회원 등록</button>
+        <button onClick={() => { setMsg(''); setMode({ kind: 'import' }); }}>엑셀로 일괄 등록</button>
         <label className="check"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> 탈퇴 회원 포함</label>
         <span className="msg">{list.length}명</span>
         {msg && <span className="ok" role="status">{msg}</span>}
       </div>
 
+      {mode?.kind === 'import' && <MemberImport key={key} api={api} onDone={done} onCancel={() => setMode(null)} />}
       {mode?.kind === 'new' && <MemberForm key={key} api={api} member={null} onDone={done} onCancel={() => setMode(null)} />}
       {mode?.kind === 'edit' && <MemberForm key={key} api={api} member={mode.member} onDone={done} onCancel={() => setMode(null)} />}
       {(mode?.kind === 'withdraw' || mode?.kind === 'rejoin') && (

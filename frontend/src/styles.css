@@ -333,3 +333,7 @@ table.rawtable td.st { text-align: left; white-space: nowrap; }
 .report table.intake td.d { font-weight: 700; }
 .report table.intake tr.diff td.d { color: var(--warn); }
 .report table.intake td.memo { text-align: left; max-width: 22rem; }
+
+/* 회원 엑셀 일괄 등록 미리보기: 번호·이름·날짜는 한 줄로, 확인 문구만 줄바꿈 */
+.member-import table.list th, .member-import table.list td:not(:last-child) { white-space: nowrap; }
+.member-import table.list td:last-child { min-width: 22rem; }

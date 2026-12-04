@@ -112,6 +112,17 @@ export interface WithdrawCheck {
   unpaidFeeAmount: number;
 }
 
+/** 회원 엑셀 일괄 등록: 줄별 검증 결과(v1.6) */
+export interface MemberImportRow {
+  rowNo: number; name: string; memberNo: number; joinedAt: string | null; transportApplied: boolean; transporterName: string | null;
+  transporterFlag: boolean; ok: boolean; errors: string[]; warnings: string[]; id: number | null;
+}
+export interface MemberImportResult {
+  committed: boolean; total: number; okCount: number; errorCount: number; registered: number;
+  defaultJoinedAt: string; feeStartMonth: string; rows: MemberImportRow[];
+}
+export interface MemberImportOptions { defaultJoinedAt?: string; feeStartMonth?: string }
+
 export interface MemberHistory {
   status: 'JOINED' | 'WITHDRAWN' | 'REJOINED';
   changedAt: string;
