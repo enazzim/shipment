@@ -1,14 +1,16 @@
-# Opens the app as an Edge app window and makes sure it has a comfortable size (centered on the screen).
+# Opens the app as an Edge app window at a comfortable size (centered on the screen) from the very first frame.
 #
-# Why the window is resized here and not only by Edge flags:
-#   When Edge is already running in the background (the normal state on Windows) and it remembers an app window size,
-#   it ignores --window-size/--window-position and reopens the app at the remembered (often small) size.
-#   So after launching we place the window ourselves. If an app window is already open and smaller than the target,
-#   it is enlarged instead of opening a second window.
+# Why a dedicated Edge profile (user data dir):
+#   When the regular Edge is already running in the background (the normal state on Windows) and remembers an app
+#   window size, it ignores --window-size/--window-position and opens the app at the remembered (often small) size.
+#   The app therefore runs in its own Edge profile, which has no such state, so the flags are honored immediately.
+#   Placement after launch (and enlarging an already-open small window) stays as a safety net.
 #
 # Target size: up to 1520x1060, never larger than the screen work area minus a small margin.
 # -Url / -UserDataDir / -TitleStart are only for testing (keep the source file ASCII only).
 param([string]$Url = 'http://127.0.0.1:18080/', [string]$UserDataDir = '', [string]$TitleStart = '')
+
+if ($UserDataDir -eq '') { $UserDataDir = Join-Path $env:LOCALAPPDATA 'HwangsoSettle\edge' }
 
 # App window title starts with these 5 Korean characters (U+D669 U+C18C U+C791 U+BAA9 U+BC18)
 if ($TitleStart -eq '') { $TitleStart = -join ([char]0xD669, [char]0xC18C, [char]0xC791, [char]0xBAA9, [char]0xBC18) }
@@ -79,7 +81,7 @@ public static class HwWin {
 
 function Get-EdgePids {
     $q = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue
-    if ($UserDataDir -ne '') { $q = $q | Where-Object { $_.CommandLine -like "*$UserDataDir*" } }
+    $q = $q | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($UserDataDir) }
     $set = New-Object 'System.Collections.Generic.HashSet[uint32]'
     foreach ($p in $q) { [void]$set.Add([uint32]$p.ProcessId) }
     return ,$set
@@ -102,8 +104,7 @@ if ($placer) {
 # 2) Launch, then place the new window ourselves (flags are only a hint for a fresh Edge process).
 $before = @()
 if ($placer) { try { $before = @([HwWin]::Windows((Get-EdgePids))) } catch { } }
-$edgeArgs = @("--app=$Url", "--window-size=$w,$h", "--window-position=$x,$y")
-if ($UserDataDir -ne '') { $edgeArgs += "--user-data-dir=$UserDataDir" }
+$edgeArgs = @("--app=$Url", "--window-size=$w,$h", "--window-position=$x,$y", "--user-data-dir=`"$UserDataDir`"", '--no-first-run', '--no-default-browser-check')
 Start-Process -FilePath 'msedge' -ArgumentList $edgeArgs
 
 if ($placer) {
