@@ -9,6 +9,10 @@ spring:
     url: jdbc:mariadb://127.0.0.1:3306/hwangso?useUnicode=true&characterEncoding=utf8
     username: hwangso
     password: ${HWANGSO_DB_PASSWORD:change-me}
+  servlet:
+    multipart:
+      max-file-size: 25MB       # 영수증 사진(휴대폰 원본)
+      max-request-size: 120MB
   flyway:
     enabled: true
     locations: classpath:db/migration

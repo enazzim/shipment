@@ -5,6 +5,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /** 입력 오류는 400 으로, 메시지는 화면에 그대로 보여 줄 수 있는 한국어로. */
 @RestControllerAdvice
@@ -24,6 +25,15 @@ public class ApiExceptionHandler {
         ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
         pd.setTitle("입력 확인 필요");
         pd.setDetail("요청 내용을 읽을 수 없습니다. 숫자·날짜 칸의 형식을 확인해 주세요.");
+        return pd;
+    }
+
+    /** 사진이 너무 클 때 */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ProblemDetail tooLarge(MaxUploadSizeExceededException e) {
+        ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
+        pd.setTitle("입력 확인 필요");
+        pd.setDetail("사진 파일이 너무 큽니다. 한 장은 25MB 이하로 올려 주세요.");
         return pd;
     }
 }

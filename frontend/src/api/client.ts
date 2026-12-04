@@ -12,7 +12,7 @@ import {
   gradeRatioFrom, incuCompareFrom, marketsFrom, type GradeRatio, type IncuCompare, type Markets, type Span,
 } from '../domain/analysis';
 import {
-  LedgerStore, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
+  LedgerStore, MAX_RECEIPT_PHOTOS, type ReceiptImage, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
 import { byOutletFrom, detailFrom, seasonFrom, yearlyFrom, type ByOutlet, type Detail, type Season, type SettleFact, type Yearly } from '../domain/report';
@@ -143,7 +143,13 @@ export interface Api {
   ledgerDeleteAccount(id: number): Promise<void>;
   ledgerTransfer(input: TransferInput): Promise<void>;
   ledgerCancelTransfer(entryId: number): Promise<void>;
-  ledgerAddEntry(input: EntryInput): Promise<void>;
+  ledgerAddEntry(input: EntryInput): Promise<{ id: number }>;
+  /** 영수증 사진(기록 하나에 10장까지, 여러 장 한꺼번에) */
+  ledgerImages(entryId: number): Promise<ReceiptImage[]>;
+  ledgerAddImages(entryId: number, files: File[]): Promise<ReceiptImage[]>;
+  ledgerDeleteImage(id: number): Promise<void>;
+  /** 기간 안의 기록별 사진 장수(사진이 있는 기록만) */
+  ledgerImageCounts(from: string, to: string): Promise<Record<number, number>>;
   ledgerUpdateEntry(id: number, input: EntryInput): Promise<void>;
   ledgerDeleteEntry(id: number): Promise<void>;
   ledgerWorkers(): Promise<Worker[]>;
@@ -186,6 +192,32 @@ export interface Api {
 }
 
 class HttpError extends Error {}
+
+/** 사진 파일 읽기(데모 모드) */
+const readAsDataUrl = async (f: File): Promise<string> => {
+  try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${f.type || 'image/jpeg'};base64,${btoa(bin)}`;
+  } catch {
+    throw new Error(`${f.name}: 사진을 읽을 수 없습니다`);
+  }
+};
+
+/** 사진 여러 장 올리기(multipart). 오류 메시지는 http() 와 같게 서버 안내문을 그대로 보여 준다 */
+async function upload<T>(url: string, files: File[]): Promise<T> {
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f, f.name));
+  const res = await fetch(url, { method: 'POST', headers: { 'X-Requested-With': 'hwangso' }, body: fd });
+  if (res.status === 401) window.dispatchEvent(new Event('hwangso:unauthorized'));
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try { const pd = await res.json(); if (pd?.detail) msg = pd.detail; } catch { /* 본문 없음 */ }
+    throw new HttpError(msg);
+  }
+  return (await res.json()) as T;
+}
 
 async function http<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -315,7 +347,11 @@ export const serverApi: Api = {
   ledgerDeleteAccount: id => http('DELETE', `/api/ledger/accounts/${id}`),
   ledgerTransfer: async input => { await http('POST', '/api/ledger/transfers', { date: input.date, fromAccountId: input.fromAccountId, toAccountId: input.toAccountId, amount: input.amount, memo: input.memo }); },
   ledgerCancelTransfer: entryId => http('DELETE', `/api/ledger/transfers/${entryId}`),
-  ledgerAddEntry: async input => { await http('POST', '/api/ledger/entries', input); },
+  ledgerAddEntry: input => http('POST', '/api/ledger/entries', input),
+  ledgerImages: entryId => http('GET', `/api/ledger/entries/${entryId}/images`),
+  ledgerAddImages: (entryId, files) => upload(`/api/ledger/entries/${entryId}/images`, files),
+  ledgerDeleteImage: id => http('DELETE', `/api/ledger/images/${id}`),
+  ledgerImageCounts: (from, to) => http('GET', '/api/ledger/images/counts' + q({ from, to })),
   ledgerUpdateEntry: (id, input) => http('PUT', `/api/ledger/entries/${id}`, input),
   ledgerDeleteEntry: id => http('DELETE', `/api/ledger/entries/${id}`),
   ledgerWorkers: () => http('GET', '/api/ledger/workers'),
@@ -501,6 +537,8 @@ export function demoApi(): Api {
     }),
   );   // 간단 장부(F10) 데모 저장소
   const incu = new IncuStore(() => MEMBERS, localToday);   // 인큐 자재(F8) 데모 저장소
+  const photos = new Map<number, ReceiptImage[]>();   // 영수증 사진(데모는 브라우저 메모리에만)
+  let photoSeq = 1;
 
   // ───── 정산 데모 상태(서버 SettlementService 와 같은 규칙) ─────
   type DSettle = {
@@ -1128,9 +1166,30 @@ export function demoApi(): Api {
     ledgerDeleteAccount: async id => ledger.deleteAccount(id),
     ledgerTransfer: async input => { ledger.addTransfer(input); },
     ledgerCancelTransfer: async entryId => ledger.cancelTransfer(entryId),
-    ledgerAddEntry: async input => { ledger.addEntry(input); },
+    ledgerAddEntry: async input => ({ id: ledger.addEntry(input) }),
+    ledgerImages: async entryId => [...(photos.get(entryId) ?? [])],
+    ledgerAddImages: async (entryId, files) => {
+      const cur = photos.get(entryId) ?? [];
+      if (!files.length) throw new Error('올릴 사진을 선택해 주세요');
+      if (cur.length + files.length > MAX_RECEIPT_PHOTOS) throw new Error(`영수증 사진은 기록 하나에 ${MAX_RECEIPT_PHOTOS}장까지 올릴 수 있습니다(지금 ${cur.length}장 + 새로 ${files.length}장)`);
+      const bad = files.find(f => !f.type.startsWith('image/'));
+      if (bad) throw new Error(`${bad.name}: 사진을 읽을 수 없습니다. JPG·PNG 사진만 올릴 수 있습니다`);
+      const added: ReceiptImage[] = [];
+      for (const f of files) {
+        const url = await readAsDataUrl(f);
+        added.push({ id: photoSeq++, entryId, name: f.name || null, width: 0, height: 0, sizeBytes: f.size, url, thumbUrl: url });
+      }
+      photos.set(entryId, [...cur, ...added]);
+      return added;
+    },
+    ledgerDeleteImage: async id => { photos.forEach((list, k) => photos.set(k, list.filter(i => i.id !== id))); },
+    ledgerImageCounts: async (from, to) => {
+      const out: Record<number, number> = {};
+      ledger.listEntries(from, to).rows.forEach(r => { const n = photos.get(r.id)?.length ?? 0; if (n) out[r.id] = n; });
+      return out;
+    },
     ledgerUpdateEntry: async (id, input) => ledger.updateEntry(id, input),
-    ledgerDeleteEntry: async id => ledger.deleteEntry(id),
+    ledgerDeleteEntry: async id => { ledger.deleteEntry(id); photos.delete(id); },
     ledgerWorkers: async () => ledger.listWorkers(),
     ledgerAddWorker: async input => { ledger.addWorker(input); },
     ledgerUpdateWorker: async (id, input) => ledger.updateWorker(id, input),

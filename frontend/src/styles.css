@@ -157,6 +157,18 @@ ul.pending li.empty { color: var(--muted); cursor: default; }
 .statement tbody th { text-align: center; width: 24mm; font-weight: 600; }
 .statement td { text-align: right; }
 .statement td:last-child { text-align: left; font-size: 9.5pt; }
+.receipt-box { background: #fff; border: 1px solid var(--line); padding: .6rem .8rem; margin: .5rem 0; }
+.dropzone { border: 2px dashed var(--line); padding: .5rem .7rem; margin: .4rem 0; border-radius: 6px; }
+.dropzone.over { border-color: #2f7d4f; background: #f1f8f3; }
+ul.thumbs { list-style: none; display: flex; flex-wrap: wrap; gap: .6rem; padding: 0; margin: .4rem 0 0; }
+ul.thumbs li { width: 132px; display: flex; flex-direction: column; gap: .2rem; align-items: stretch; font-size: .85rem; }
+ul.thumbs li.empty { width: auto; color: #777; }
+ul.thumbs .thumb { display: block; width: 132px; height: 132px; padding: 0; border: 1px solid var(--line); background: #f7f7f7; cursor: pointer; }
+ul.thumbs .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+ul.thumbs small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; z-index: 50; }
+.lightbox img { max-width: 94vw; max-height: 88vh; object-fit: contain; background: #fff; }
+@media print { .receipt-box, .lightbox { display: none !important; } }
 .statement table.day td:last-child { text-align: right; font-size: inherit; }
 .statement table.day th, .statement table.day td { font-size: calc(10pt * var(--k)); padding-left: 1mm; padding-right: 1mm; }
 .statement table.day tbody th { width: auto; }

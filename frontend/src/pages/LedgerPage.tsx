@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ledgerXlsxUrl, type Api } from '../api/client';
+import { PendingPhotos, ReceiptPhotos } from '../components/ReceiptPhotos';
 import type { Member } from '../domain/types';
 import { addDays, localToday } from '../domain/date';
 import { won } from '../domain/settlement';
@@ -65,15 +66,27 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
   const [editing, setEditing] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [newPhotos, setNewPhotos] = useState<File[]>([]);   // 새 기록에 붙일 사진(저장할 때 함께 올라간다)
+  const [photoEntry, setPhotoEntry] = useState<number | null>(null);   // 사진을 보고 있는 기록
+  const [counts, setCounts] = useState<Record<number, number>>({});
   useEffect(() => { api.members(true).then(setMembers).catch(() => setMembers([])); }, [api]);
   useEffect(() => {
     api.ledgerEntries(from, to, dirFilter || undefined, undefined, accFilter === '' ? undefined : accFilter).then(l => { setList(l); setLoadError(''); }).catch(e => { setList(null); setLoadError(msgOf(e)); });
+    api.ledgerImageCounts(from, to).then(setCounts).catch(() => setCounts({}));
   }, [api, from, to, dirFilter, accFilter, version]);
 
   const save = async () => {
     const input = { entryDate: f.date, direction: f.direction, category: f.category, amount: num(f.amount), memberId: f.memberId === '' ? null : f.memberId, memo: f.memo, receiptFile: f.receipt, accountId: f.accountId === '' ? null : f.accountId };
-    const ok = await run(async () => { if (editing == null) await api.ledgerAddEntry(input); else await api.ledgerUpdateEntry(editing, input); }, editing == null ? '기록을 추가했습니다' : '기록을 고쳤습니다');
-    if (ok) { setF({ ...blank, date: f.date, direction: f.direction, accountId: f.accountId }); setEditing(null); setVersion(v => v + 1); }
+    const ok = await run(async () => {
+      if (editing == null) {
+        const { id } = await api.ledgerAddEntry(input);
+        if (newPhotos.length) {
+          try { await api.ledgerAddImages(id, newPhotos); }
+          catch (e) { throw new Error(`기록은 추가했지만 사진을 올리지 못했습니다: ${msgOf(e)} (목록에서 '사진'을 눌러 다시 올려 주세요)`); }
+        }
+      } else await api.ledgerUpdateEntry(editing, input);
+    }, editing == null ? (newPhotos.length ? `기록을 추가하고 사진 ${newPhotos.length}장을 올렸습니다` : '기록을 추가했습니다') : '기록을 고쳤습니다');
+    if (ok) { setF({ ...blank, date: f.date, direction: f.direction, accountId: f.accountId }); setEditing(null); setNewPhotos([]); setVersion(v => v + 1); }
   };
   const edit = (e: Entry) => { setEditing(e.id); setF({ date: e.entryDate, direction: e.direction, category: e.category, amount: String(e.amount), memberId: e.memberId ?? '', memo: e.memo ?? '', receipt: e.receiptFile ?? '', accountId: e.accountId }); };
   const cats = f.direction === 'IN' ? IN_CATEGORIES : OUT_CATEGORIES;
@@ -91,9 +104,13 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
         <label>회원 <select aria-label="입출금 회원" value={f.memberId} onChange={e => setF({ ...f, memberId: e.target.value === '' ? '' : Number(e.target.value) })}>
           <option value="">없음</option>{members.map(m => <option key={m.id} value={m.id}>{m.memberNo}. {m.name}</option>)}</select></label>
         <label>메모 <input aria-label="입출금 메모" value={f.memo} onChange={e => setF({ ...f, memo: e.target.value })} maxLength={200} /></label>
-        <label>영수증 파일 <input aria-label="입출금 영수증" value={f.receipt} onChange={e => setF({ ...f, receipt: e.target.value })} maxLength={260} placeholder="사진 파일 경로(선택)" /></label>
+        {f.receipt && <label>영수증 메모 <input aria-label="입출금 영수증" value={f.receipt} onChange={e => setF({ ...f, receipt: e.target.value })} maxLength={260} /></label>}
         <button className="primary" onClick={() => void save()}>{editing == null ? '기록 추가' : '수정 저장'}</button>
         {editing != null && <button onClick={() => { setEditing(null); setF(blank); }}>수정 취소</button>}
+      </div>
+      <div className="receipt-box no-print">
+        <b>영수증 사진</b> <span className="msg">(선택 · 여러 장 · 휴대폰 사진을 그대로 올려도 됩니다)</span>
+        {editing == null ? <PendingPhotos files={newPhotos} onChange={setNewPhotos} /> : <ReceiptPhotos api={api} entryId={editing} onChanged={() => setVersion(v => v + 1)} />}
       </div>
       <p className="hint no-print">월급·운송비는 각 화면에서 지급하면 여기에도 자동으로 지출로 기록됩니다(고치거나 지울 수 없고, 지급을 취소하면 함께 사라집니다). 통장을 비우면 기본 통장(법인통장)에 기록합니다.</p>
       <div className="toolbar no-print">
@@ -104,6 +121,16 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
         {!api.demo && <a className="btn" href={ledgerXlsxUrl.entries(from, to, dirFilter || undefined, undefined, accFilter === '' ? undefined : accFilter)} download>엑셀 저장</a>}
       </div>
       {loadError && <p className="bad" role="alert">{loadError}</p>}
+      {photoEntry != null && list && (() => {
+        const r = list.rows.find(x => x.id === photoEntry);
+        return (
+          <div className="receipt-box no-print">
+            <b>영수증 사진 — {r ? `${r.entryDate} ${r.category} ${won(r.amount)}원` : `기록 ${photoEntry}`}</b>{' '}
+            <button onClick={() => setPhotoEntry(null)}>닫기</button>
+            <ReceiptPhotos api={api} entryId={photoEntry} onChanged={() => setVersion(v => v + 1)} />
+          </div>
+        );
+      })()}
       {list && (
         <div className="report">
           <h2>{list.accountName ?? '전체 통장'} 입출금 <small>{list.from} ~ {list.to}</small></h2>
@@ -112,7 +139,7 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
             <tbody>
               {list.rows.map(r => (
                 <tr key={r.id}>
-                  <td>{r.entryDate}</td><td>{r.accountName}</td><td>{r.direction === 'IN' ? '수입' : '지출'}</td><td>{r.category}</td><td className="num">{won(r.amount)}</td><td>{r.memberName}</td><td>{r.memo}</td><td>{r.receiptFile}</td>{showBalance && <td className="num">{r.balance == null ? '' : won(r.balance)}</td>}
+                  <td>{r.entryDate}</td><td>{r.accountName}</td><td>{r.direction === 'IN' ? '수입' : '지출'}</td><td>{r.category}</td><td className="num">{won(r.amount)}</td><td>{r.memberName}</td><td>{r.memo}</td><td>{r.receiptFile}{r.receiptFile && counts[r.id] ? ' ' : ''}{!r.transfer && <button aria-label={`기록 ${r.id} 영수증 사진`} className="link" onClick={() => setPhotoEntry(photoEntry === r.id ? null : r.id)}>{counts[r.id] ? `사진 ${counts[r.id]}장` : '사진 추가'}</button>}</td>{showBalance && <td className="num">{r.balance == null ? '' : won(r.balance)}</td>}
                   <td className="no-print">{r.transfer ? <button aria-label={`이체 ${r.id} 취소`} onClick={() => { if (window.confirm(`${r.entryDate} 통장 간 이체 ${won(r.amount)}원을 취소할까요? 보내는 쪽·받는 쪽 두 줄이 함께 지워집니다.`)) void run(async () => { await api.ledgerCancelTransfer(r.id); setVersion(v => v + 1); }, '이체를 취소했습니다'); }}>이체 취소</button> : r.auto ? <span className="hint">자동 기록</span> : <>
                     <button aria-label={`기록 ${r.id} 수정`} onClick={() => edit(r)}>수정</button>{' '}
                     <button aria-label={`기록 ${r.id} 삭제`} onClick={() => { if (window.confirm(`${r.entryDate} ${r.category} ${won(r.amount)}원 기록을 지울까요?`)) void run(async () => { await api.ledgerDeleteEntry(r.id); setVersion(v => v + 1); }, '기록을 지웠습니다'); }}>삭제</button></>}</td>

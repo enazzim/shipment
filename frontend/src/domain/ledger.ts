@@ -14,6 +14,11 @@ export const OUT_CATEGORIES = ['운영비-전기료', '운영비-수도요금', 
 const NOBODY = '(운송자 미지정)';
 
 export interface Entry { id: number; entryDate: string; direction: 'IN' | 'OUT'; category: string; amount: number; memberId: number | null; memberName: string | null; memo: string | null; receiptFile: string | null; auto: boolean; accountId: number; accountName: string; transfer: boolean; balance: number | null }
+/** 영수증 사진 한 장. url·thumbUrl 은 화면에 바로 쓸 수 있는 주소(데모 모드는 데이터 주소) */
+export interface ReceiptImage { id: number; entryId: number; name: string | null; width: number; height: number; sizeBytes: number; url: string; thumbUrl: string }
+/** 기록 하나에 올릴 수 있는 사진 수(서버 ReceiptImages.MAX_PER_ENTRY) */
+export const MAX_RECEIPT_PHOTOS = 10;
+
 export interface EntryInput { entryDate: string; direction: string; category: string; amount: number | null; memberId: number | null; memo: string; receiptFile: string; accountId?: number | null }
 export interface EntryList { from: string; to: string; rows: Entry[]; totalIn: number; totalOut: number; accountId: number | null; accountName: string | null; transferIn: number; transferOut: number }
 export type AccountKind = 'CORPORATE' | 'PERSONAL';

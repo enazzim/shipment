@@ -178,7 +178,7 @@ public class BackupService {
         String name = BackupRules.fileName(now, "prerestore".equals(kind));
         Path part = dir.resolve(name + ".part"), target = dir.resolve(name);
         try {
-            Process p = process(tool, "--single-transaction", "--routines", db).start();
+            Process p = process(tool, "--single-transaction", "--routines", "--hex-blob", db).start();
             var err = new java.util.concurrent.CompletableFuture<String>();
             Thread.ofVirtual().start(() -> err.complete(drain(p.getErrorStream())));
             try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(part))) {

@@ -151,3 +151,40 @@ describe('회원별 작기 요약·정산서(시연 모드)', () => {
     expect((await api.memberDetail(1, '2026-12-01', '2026-12-31')).rows[0]).toMatchObject({ receiptDate: '2026-12-02', periodTo: '2026-12-09' });
   });
 });
+
+describe('영수증 사진 여러 장(시연 모드)', () => {
+  const photo = (name: string, type = 'image/jpeg') => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], name, { type });
+  const add = async (api: ReturnType<typeof demoApi>) =>
+    (await api.ledgerAddEntry({ entryDate: '2026-12-01', direction: 'OUT', category: '전기료', amount: 50000, memberId: null, memo: '', receiptFile: '' })).id;
+
+  it('여러 장을 한꺼번에 올리고, 장수·목록·삭제가 맞다', async () => {
+    const api = demoApi();
+    const id = await add(api);
+    const added = await api.ledgerAddImages(id, [photo('a.jpg'), photo('b.png', 'image/png')]);
+    expect(added.map(a => a.name)).toEqual(['a.jpg', 'b.png']);
+    expect((await api.ledgerImages(id)).length).toBe(2);
+    expect(added[0].url.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect((await api.ledgerImageCounts('2026-12-01', '2026-12-31'))[id]).toBe(2);
+    await api.ledgerDeleteImage(added[0].id);
+    expect((await api.ledgerImages(id)).map(i => i.name)).toEqual(['b.png']);
+  });
+
+  it('사진이 아닌 파일·11장째·빈 선택은 거부하고 아무것도 올리지 않는다', async () => {
+    const api = demoApi();
+    const id = await add(api);
+    await expect(api.ledgerAddImages(id, [photo('ok.jpg'), photo('메모.txt', 'text/plain')])).rejects.toThrow('메모.txt');
+    expect((await api.ledgerImages(id)).length).toBe(0);
+    await api.ledgerAddImages(id, Array.from({ length: 10 }, (_, i) => photo(`${i}.jpg`)));
+    await expect(api.ledgerAddImages(id, [photo('11.jpg')])).rejects.toThrow('10장까지');
+    await expect(api.ledgerAddImages(id, [])).rejects.toThrow('선택');
+  });
+
+  it('기록을 지우면 사진도 함께 사라진다', async () => {
+    const api = demoApi();
+    const id = await add(api);
+    await api.ledgerAddImages(id, [photo('a.jpg')]);
+    await api.ledgerDeleteEntry(id);
+    expect(await api.ledgerImages(id)).toEqual([]);
+    expect(await api.ledgerImageCounts('2026-12-01', '2026-12-31')).toEqual({});
+  });
+});
