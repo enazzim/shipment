@@ -25,7 +25,7 @@ import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validat
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { computeIncuDeduction, piecesOfBoxes, type IncuDeductionResult } from '../domain/incuDeduction';
-import { draftFrom, validateDraft } from '../domain/member';
+import { draftFrom, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
 import { addDays, localToday, weekStartTuesday } from '../domain/date';
 
 export interface Auction {
@@ -409,7 +409,7 @@ const OUTLETS: Outlet[] = [
 
 const MEMBERS: Member[] = Array.from({ length: 8 }, (_, i) => ({
   id: i + 1, memberNo: i + 1, name: `회원${String(i + 1).padStart(2, '0')}`, status: 'ACTIVE',
-  joinedAt: '2025-10-01', entryFeePaid: 500000, transportApplied: i === 2, transporterName: i === 2 ? '운송자A' : null,
+  joinedAt: '2025-10-01', entryFeePaid: 500000, transportApplied: i === 2, transporterName: i === 2 ? '회원02' : null, transporter: i === 1,
   lastFeeMonth: '2026-10', sortOrder: i + 1, bankName: '농협', bankAccount: '***-****-****',
 }));
 
@@ -461,11 +461,15 @@ export function demoApi(): Api {
     if (!m) throw new Error(`회원을 찾을 수 없습니다: ${id}`);
     return m;
   };
-  const checkInput = (m: MemberInput, exceptId: number) => {
+  const checkInput = (m: MemberInput, exceptId: number): MemberInput => {
     const err = validateDraft(draftFrom({ ...m, id: exceptId, status: 'ACTIVE' }));
     if (err) throw new Error(err);
     const owner = MEMBERS.find(x => x.status === 'ACTIVE' && x.memberNo === m.memberNo && x.id !== exceptId);
     if (owner) throw new Error(`회원번호 ${m.memberNo}번은 이미 ${owner.name} 님이 쓰고 있습니다`);
+    const picked = resolveTransporter({ transportApplied: m.transportApplied, transporterName: m.transporterName ?? '' },
+      transporterCandidates(MEMBERS, exceptId, { name: m.name, transporter: !!m.transporter }));
+    if (picked.error) throw new Error(picked.error);
+    return { ...m, transporterName: picked.name };
   };
 
   // 기준정보 데모 상태(서버와 같은 규칙). 단, 바꾼 단가·끝수는 데모의 정산 계산 화면에는 반영되지 않는다.
@@ -844,16 +848,20 @@ export function demoApi(): Api {
       sortOrder: Math.max(0, ...MEMBERS.map(m => m.sortOrder)) + 1,
     }),
     createMember: async m => {
-      checkInput(m, 0);
+      const mi = checkInput(m, 0);
       const id = Math.max(0, ...MEMBERS.map(x => x.id)) + 1;
-      MEMBERS.push({ ...m, id, status: 'ACTIVE', withdrawnAt: null, sortOrder: m.sortOrder || id });
+      MEMBERS.push({ ...mi, id, status: 'ACTIVE', withdrawnAt: null, sortOrder: mi.sortOrder || id });
       history.set(id, [{ status: 'JOINED', changedAt: m.joinedAt }]);
       return { id };
     },
     updateMember: async (id, m) => {
       const cur = findMember(id);
-      if (cur.status === 'ACTIVE') checkInput(m, id);
-      Object.assign(cur, m);
+      const mi = cur.status === 'ACTIVE' ? checkInput(m, id) : m;
+      if (cur.transporter && !mi.transporter && MEMBERS.some(x => x.id !== id && x.transporterName === cur.name)) {
+        throw new Error(`${cur.name} 님을 운송 담당으로 쓰는 회원이 있어 운송 담당을 뺄 수 없습니다. 먼저 그 회원의 운송 담당을 바꿔 주세요`);
+      }
+      if (cur.transporter && cur.name !== mi.name) MEMBERS.forEach(x => { if (x.transporterName === cur.name) x.transporterName = mi.name; });
+      Object.assign(cur, mi);
     },
     withdrawCheck: async (id, at) => {
       const m = findMember(id);

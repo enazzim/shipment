@@ -31,6 +31,7 @@ public class MemberService {
     public long register(Member input) {
         Member m = MemberRules.normalize(input);
         ensureNumberFree(m.memberNo(), 0);
+        m = resolveTransporter(m, 0);
         if (m.sortOrder() <= 0) m = withSortOrder(m, repo.nextSortOrder());
         long id = repo.insert(m);
         syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
@@ -43,9 +44,34 @@ public class MemberService {
         Member m = MemberRules.normalize(input);
         // 정상 회원일 때만 번호 중복을 검사한다(탈퇴 회원 번호는 재가입 때 검사).
         if ("ACTIVE".equals(old.status())) ensureNumberFree(m.memberNo(), id);
+        m = resolveTransporter(m, id);
+        if (old.transporter() && !m.transporter() && repo.countUsingTransporter(old.name(), id) > 0) {
+            throw new IllegalArgumentException("%s 님을 운송 담당으로 쓰는 회원이 있어 운송 담당을 뺄 수 없습니다. 먼저 그 회원의 운송 담당을 바꿔 주세요".formatted(old.name()));
+        }
         if (m.sortOrder() <= 0) m = withSortOrder(m, old.sortOrder());
         repo.update(id, m);
+        if (old.transporter() && !old.name().equals(m.name())) {   // 운송 담당 회원의 이름이 바뀌면 그 이름을 쓰는 곳도 함께 바꾼다
+            jdbc.sql("UPDATE member SET transporter_name = :n WHERE transporter_name = :o").param("n", m.name()).param("o", old.name()).update();
+            jdbc.sql("UPDATE transport_payment SET transporter_name = :n WHERE transporter_name = :o").param("n", m.name()).param("o", old.name()).update();
+        }
         syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
+    }
+
+    /** 운송비는 운송 담당 회원이 받는다. 운송 이용 회원은 담당 회원 중에서 고르고, 담당이 한 명뿐이면 비워도 그 회원으로 정한다. */
+    private Member resolveTransporter(Member m, long selfId) {
+        if (!m.transportApplied()) return m;
+        var names = new java.util.ArrayList<>(repo.transporterNames(selfId));
+        if (m.transporter()) names.add(m.name());
+        String chosen = m.transporterName();
+        if (chosen == null) {
+            if (names.isEmpty()) throw new IllegalArgumentException("운송 담당 회원이 없습니다. 운송을 맡는 회원의 '운송 담당'을 먼저 표시해 주세요");
+            if (names.size() > 1) throw new IllegalArgumentException("운송 담당 회원을 골라 주세요");
+            chosen = names.get(0);
+        } else if (!names.contains(chosen)) {
+            throw new IllegalArgumentException("%s 님은 운송 담당 회원이 아닙니다. 운송을 맡는 회원의 '운송 담당'을 먼저 표시해 주세요".formatted(chosen));
+        }
+        return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(), m.bankName(), m.bankAccount(),
+                m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), true, chosen, m.lastFeeMonth(), m.sortOrder(), m.entryFeeAccountId(), m.transporter());
     }
 
     private void ensureNumberFree(int memberNo, long excludeId) {
@@ -57,7 +83,7 @@ public class MemberService {
     private static Member withSortOrder(Member m, int sortOrder) {
         return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(),
                 m.bankName(), m.bankAccount(), m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(),
-                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder, m.entryFeeAccountId());
+                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder, m.entryFeeAccountId(), m.transporter());
     }
 
     /** 입회비로 고를 수 있는 통장: 사용 중이어야 한다(이미 그 통장에 있는 기록을 고치는 경우는 허용). */

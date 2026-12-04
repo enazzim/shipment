@@ -20,6 +20,8 @@ export interface MemberDraft {
   entryFeeAccountId: string;
   transportApplied: boolean;
   transporterName: string;
+  /** 운송 담당 회원 여부(운송비를 받는 회원) */
+  transporter: boolean;
   lastFeeMonth: string;
   sortOrder: string;
 }
@@ -28,7 +30,7 @@ export function emptyDraft(next: { memberNo: number; sortOrder: number }, today:
   return {
     memberNo: String(next.memberNo), name: '', joinedAt: today, phone: '', address: '', farmNo: '', areaPyeong: '',
     crop: '애호박', bankName: '', bankAccount: '', entryFeePaid: String(ENTRY_FEE_DEFAULT), entryFeeAccountId: '',
-    transportApplied: false, transporterName: '', lastFeeMonth: '', sortOrder: String(next.sortOrder),
+    transportApplied: false, transporterName: '', transporter: false, lastFeeMonth: '', sortOrder: String(next.sortOrder),
   };
 }
 
@@ -37,7 +39,7 @@ export function draftFrom(m: Member): MemberDraft {
     memberNo: String(m.memberNo), name: m.name, joinedAt: m.joinedAt, phone: m.phone ?? '', address: m.address ?? '',
     farmNo: m.farmNo ?? '', areaPyeong: m.areaPyeong == null ? '' : String(m.areaPyeong), crop: m.crop ?? '',
     bankName: m.bankName ?? '', bankAccount: m.bankAccount ?? '', entryFeePaid: String(m.entryFeePaid), entryFeeAccountId: m.entryFeeAccountId == null ? '' : String(m.entryFeeAccountId),
-    transportApplied: m.transportApplied, transporterName: m.transporterName ?? '',
+    transportApplied: m.transportApplied, transporterName: m.transporterName ?? '', transporter: m.transporter ?? false,
     lastFeeMonth: m.lastFeeMonth ?? '', sortOrder: String(m.sortOrder),
   };
 }
@@ -73,7 +75,29 @@ export function toMemberInput(d: MemberDraft): MemberInput {
     areaPyeong: d.areaPyeong.trim() ? Number(d.areaPyeong) : null, crop: nul(d.crop),
     bankName: nul(d.bankName), bankAccount: nul(d.bankAccount), phone: nul(d.phone),
     joinedAt: d.joinedAt, entryFeePaid: Number(d.entryFeePaid), entryFeeAccountId: d.entryFeeAccountId ? Number(d.entryFeeAccountId) : null, transportApplied: d.transportApplied,
-    transporterName: d.transportApplied ? nul(d.transporterName) : null,
+    transporterName: d.transportApplied ? nul(d.transporterName) : null, transporter: d.transporter,
     lastFeeMonth: nul(d.lastFeeMonth), sortOrder: Number(d.sortOrder),
   };
+}
+
+/** 운송 담당 회원 후보 이름: 다른 정상 회원 중 담당으로 표시된 사람, 그리고 이 회원 자신이 담당으로 체크됐다면 본인 */
+export function transporterCandidates(members: Member[], selfId: number, d: { name: string; transporter: boolean }): string[] {
+  const names = members.filter(m => m.status === 'ACTIVE' && m.transporter && m.id !== selfId).map(m => m.name);
+  if (d.transporter && d.name.trim()) names.push(d.name.trim());
+  return names;
+}
+
+/** 운송 이용 회원의 담당 회원을 정한다(서버 MemberService.resolveTransporter 와 같은 규칙). 담당이 한 명뿐이면 비워도 그 회원 */
+export function resolveTransporter(
+  d: { transportApplied: boolean; transporterName: string }, candidates: string[],
+): { name: string | null; error: string | null } {
+  if (!d.transportApplied) return { name: null, error: null };
+  const chosen = d.transporterName.trim();
+  if (!chosen) {
+    if (candidates.length === 0) return { name: null, error: "운송 담당 회원이 없습니다. 운송을 맡는 회원의 '운송 담당'을 먼저 표시해 주세요" };
+    if (candidates.length > 1) return { name: null, error: '운송 담당 회원을 골라 주세요' };
+    return { name: candidates[0], error: null };
+  }
+  if (!candidates.includes(chosen)) return { name: null, error: `${chosen} 님은 운송 담당 회원이 아닙니다. 운송을 맡는 회원의 '운송 담당'을 먼저 표시해 주세요` };
+  return { name: chosen, error: null };
 }

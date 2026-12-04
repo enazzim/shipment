@@ -20,7 +20,7 @@ public class MemberRepository {
             rs.getString("status"), toLocal(rs.getDate("joined_at")), toLocal(rs.getDate("withdrawn_at")),
             rs.getLong("entry_fee_paid"), rs.getBoolean("transport_applied"), rs.getString("transporter_name"),
             rs.getString("last_fee_month"), rs.getInt("sort_order"),
-            (Long) rs.getObject("entry_fee_account_id", Long.class));
+            (Long) rs.getObject("entry_fee_account_id", Long.class), rs.getBoolean("transporter"));
 
     private final JdbcClient jdbc;
 
@@ -50,15 +50,15 @@ public class MemberRepository {
         jdbc.sql("""
                 INSERT INTO member (member_no, name, address, farm_no, area_pyeong, crop, bank_name, bank_account,
                                     phone, status, joined_at, entry_fee_paid, transport_applied, transporter_name,
-                                    last_fee_month, sort_order)
+                                    last_fee_month, sort_order, transporter)
                 VALUES (:no, :name, :address, :farmNo, :area, :crop, :bankName, :bankAccount,
-                        :phone, 'ACTIVE', :joinedAt, :entryFee, :transport, :transporter, :lastFee, :sort)
+                        :phone, 'ACTIVE', :joinedAt, :entryFee, :transport, :transporterName, :lastFee, :sort, :isTransporter)
                 """)
                 .param("no", m.memberNo()).param("name", m.name()).param("address", m.address())
                 .param("farmNo", m.farmNo()).param("area", m.areaPyeong()).param("crop", m.crop())
                 .param("bankName", m.bankName()).param("bankAccount", m.bankAccount()).param("phone", m.phone())
                 .param("joinedAt", m.joinedAt()).param("entryFee", m.entryFeePaid())
-                .param("transport", m.transportApplied()).param("transporter", m.transporterName())
+                .param("transport", m.transportApplied()).param("transporterName", m.transporterName()).param("isTransporter", m.transporter())
                 .param("lastFee", m.lastFeeMonth()).param("sort", m.sortOrder())
                 .update(kh);
         long id = kh.getKey().longValue();
@@ -71,7 +71,7 @@ public class MemberRepository {
                 UPDATE member SET member_no = :no, name = :name, address = :address, farm_no = :farmNo,
                        area_pyeong = :area, crop = :crop, bank_name = :bankName, bank_account = :bankAccount,
                        phone = :phone, joined_at = :joinedAt, entry_fee_paid = :entryFee,
-                       transport_applied = :transport, transporter_name = :transporter,
+                       transport_applied = :transport, transporter_name = :transporterName, transporter = :isTransporter,
                        last_fee_month = :lastFee, sort_order = :sort
                  WHERE id = :id
                 """)
@@ -79,7 +79,7 @@ public class MemberRepository {
                 .param("farmNo", m.farmNo()).param("area", m.areaPyeong()).param("crop", m.crop())
                 .param("bankName", m.bankName()).param("bankAccount", m.bankAccount()).param("phone", m.phone())
                 .param("joinedAt", m.joinedAt()).param("entryFee", m.entryFeePaid())
-                .param("transport", m.transportApplied()).param("transporter", m.transporterName())
+                .param("transport", m.transportApplied()).param("transporterName", m.transporterName()).param("isTransporter", m.transporter())
                 .param("lastFee", m.lastFeeMonth()).param("sort", m.sortOrder()).param("id", id)
                 .update();
         if (n == 0) throw new IllegalArgumentException("회원을 찾을 수 없습니다: " + id);
@@ -106,6 +106,17 @@ public class MemberRepository {
     public Optional<String> activeNameByNo(int memberNo, long excludeId) {
         return jdbc.sql("SELECT name FROM member WHERE member_no = :no AND status = 'ACTIVE' AND id <> :id LIMIT 1")
                 .param("no", memberNo).param("id", excludeId).query(String.class).optional();
+    }
+
+    /** 운송 담당으로 표시된 정상 회원의 이름(운송비를 받는 회원 후보). excludeId 본인은 제외 */
+    public List<String> transporterNames(long excludeId) {
+        return jdbc.sql("SELECT name FROM member WHERE transporter = TRUE AND status = 'ACTIVE' AND id <> :id ORDER BY sort_order, member_no, id")
+                .param("id", excludeId).query(String.class).list();
+    }
+
+    /** 이 이름을 운송 담당으로 고른 다른 회원 수 */
+    public int countUsingTransporter(String name, long excludeId) {
+        return jdbc.sql("SELECT COUNT(*) FROM member WHERE transporter_name = :n AND id <> :id").param("n", name).param("id", excludeId).query(Integer.class).single();
     }
 
     public record History(String status, LocalDate changedAt, String reason) {}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftFrom, emptyDraft, toMemberInput, validateDraft, withdrawIsClean } from './member';
+import { draftFrom, emptyDraft, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, withdrawIsClean } from './member';
 import type { Member } from './types';
 
 const base = () => emptyDraft({ memberNo: 3, sortOrder: 3 }, '2026-11-21');
@@ -68,6 +68,39 @@ describe('서버 요청 본문 변환', () => {
     const p = toMemberInput(draftFrom(m));
     expect(p).toMatchObject({ memberNo: 12, name: '박농부', areaPyeong: 300, transporterName: '운송자A', lastFeeMonth: '2026-10', sortOrder: 4 });
     expect(p.address).toBeNull();
+  });
+});
+
+describe('운송 담당 회원(v1.6: 운송비는 회원이 받는다)', () => {
+  const mem = (id: number, name: string, transporter: boolean, status: Member['status'] = 'ACTIVE'): Member => ({
+    id, memberNo: id, name, status, joinedAt: '2025-10-01', entryFeePaid: 0, transportApplied: false, transporter, lastFeeMonth: null, sortOrder: id,
+  });
+  const members = [mem(1, '김황소', false), mem(2, '이운송', true), mem(3, '탈퇴운송', true, 'WITHDRAWN')];
+
+  it('후보는 정상 회원 중 담당 표시된 사람, 본인이 담당으로 체크되면 본인도 포함', () => {
+    expect(transporterCandidates(members, 1, { name: '김황소', transporter: false })).toEqual(['이운송']);
+    expect(transporterCandidates(members, 1, { name: '김황소', transporter: true })).toEqual(['이운송', '김황소']);
+    expect(transporterCandidates(members, 2, { name: '이운송', transporter: true })).toEqual(['이운송']);   // 자기 자신은 한 번만
+  });
+
+  it('담당이 한 명뿐이면 비워도 그 회원으로 정한다', () => {
+    expect(resolveTransporter({ transportApplied: true, transporterName: '' }, ['이운송'])).toEqual({ name: '이운송', error: null });
+  });
+
+  it('운송을 이용하지 않으면 담당은 정하지 않는다', () => {
+    expect(resolveTransporter({ transportApplied: false, transporterName: '아무나' }, [])).toEqual({ name: null, error: null });
+  });
+
+  it('담당이 없거나 여러 명인데 안 고르면, 목록에 없는 이름이면 오류', () => {
+    expect(resolveTransporter({ transportApplied: true, transporterName: '' }, []).error).toContain('운송 담당 회원이 없습니다');
+    expect(resolveTransporter({ transportApplied: true, transporterName: '' }, ['가', '나']).error).toContain('골라');
+    expect(resolveTransporter({ transportApplied: true, transporterName: ' 나 ' }, ['가', '나'])).toEqual({ name: '나', error: null });
+    expect(resolveTransporter({ transportApplied: true, transporterName: '외부인' }, ['가']).error).toContain('운송 담당 회원이 아닙니다');
+  });
+
+  it('요청 본문에 운송 담당 표시가 실린다', () => {
+    expect(toMemberInput({ ...filled(), transporter: true }).transporter).toBe(true);
+    expect(toMemberInput(filled()).transporter).toBe(false);
   });
 });
 

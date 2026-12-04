@@ -29,6 +29,8 @@ export interface Member {
   entryFeePaid: number;
   transportApplied: boolean;
   transporterName?: string | null;
+  /** 운송 담당 회원(월말에 운송비를 받는다). 운송 이용 회원의 transporterName 은 담당 회원 중에서 고른다 */
+  transporter?: boolean;
   lastFeeMonth?: string | null;
   sortOrder: number;
   /** 입회비가 기록된 통장(장부에서 읽음). 저장 때 비우면 기존 통장 유지, 처음이면 기본 통장 */

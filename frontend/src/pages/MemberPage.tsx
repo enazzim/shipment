@@ -55,7 +55,7 @@ export function MemberPage({ api }: { api: Api }) {
             <tr key={m.id} className={m.status === 'WITHDRAWN' ? 'muted' : undefined}>
               <td>{m.memberNo}</td><td>{m.name}</td><td>{m.status === 'ACTIVE' ? '정상' : `탈퇴 ${m.withdrawnAt ?? ''}`}</td>
               <td>{m.joinedAt}</td><td>{m.phone ?? ''}</td><td>{won(m.entryFeePaid)}</td>
-              <td>{m.transportApplied ? m.transporterName ?? '이용' : ''}</td>
+              <td>{[m.transportApplied ? `이용 → ${m.transporterName ?? '담당 미정'}` : '', m.transporter ? '운송 담당' : ''].filter(Boolean).join(' · ')}</td>
               <td>{m.lastFeeMonth ?? ''}</td><td>{[m.bankName, m.bankAccount].filter(Boolean).join(' ')}</td>
               <td className="act">
                 <button onClick={() => { setMsg(''); setMode({ kind: 'edit', member: m }); }}>수정</button>{' '}
