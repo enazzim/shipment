@@ -75,6 +75,8 @@ table.list td:nth-child(2) { text-align: left; }
 table.list thead th, table.form thead th { background: #f2f4f7; }
 table.form th { text-align: left; background: #fafafa; }
 table.form input { width: 8rem; text-align: right; }
+/* 체크박스·라디오는 글자 입력칸 폭(8rem)을 받지 않는다 — 받으면 체크박스 칸이 넓어져 다른 칸이 눌린다 */
+table.form input[type="checkbox"], table.form input[type="radio"], table.list input[type="checkbox"] { width: auto; padding: 0; margin: 0; vertical-align: middle; }
 tr.muted td { color: #9ca3af; }
 table.list td.act { text-align: left; white-space: nowrap; }
 table.list td.act button { padding: .15rem .55rem; font-size: .9rem; }
@@ -210,6 +212,12 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .statement[data-status="SUPERSEDED"], .statement[data-status="CANCELLED"] { outline: 2px dashed #c01f1f; }
 .print-only { display: none; }
 .statement-tab tr.on { background: var(--accent-weak); }
+/* 정산서 출력: 목록 칸이 내용에 맞게(줄바꿈 없이), 오른쪽 정산서(190mm)가 들어갈 만큼 폭을 남긴다 */
+.statement-tab .cols { grid-template-columns: minmax(540px, 46%) minmax(0, 1fr); }
+.statement-tab table.form th, .statement-tab table.form td { white-space: nowrap; }
+.statement-tab table.form td:last-child a { margin-right: .35rem; }
+/* 일괄 정산·확정 내역 표도 숫자·이름이 줄바꿈되지 않게 */
+.settle-page table.form th, .settle-page table.form td.num { white-space: nowrap; }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; font-weight: 600; }
 a.btn { display: inline-block; padding: .35rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; text-decoration: none; }
 a.btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
@@ -308,7 +316,10 @@ header .logout { margin-left: auto; }
 .rawcheck h3 small { font-weight: 400; color: var(--muted); }
 table.rawtable td:first-child { text-align: left; white-space: nowrap; }
 table.rawtable td.memo { text-align: left; }
-table.rawtable td.memo input { width: 22rem; max-width: 40vw; }
+table.rawtable td.memo input { width: 100%; max-width: none; box-sizing: border-box; text-align: left; }
+/* 선별 입력 비고 표: 위 표(칸 영역)와 같은 폭으로 펼치고, 회원·박스 칸은 내용만큼만 */
+.rawcheck table.rawtable { width: 100%; }
+.rawcheck table.rawtable th:not(:last-child), .rawcheck table.rawtable td:not(.memo) { width: 1%; white-space: nowrap; }
 table.rawtable tr.diff td { background: #fff1f0; }
 table.rawtable tr.diff td.d { color: var(--warn); font-weight: 700; }
 table.rawtable tr.wait td { background: #fffbe6; }

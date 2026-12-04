@@ -30,6 +30,7 @@ if errorlevel 1 goto fail
 copy /y "%~dp0hwangso-settle.xml" "%OUT%\tools\" >nul
 copy /y "%~dp0init-db.sql" "%OUT%\tools\" >nul
 copy /y "%~dp0open-app.cmd" "%OUT%\" >nul
+copy /y "%~dp0open-app.ps1" "%OUT%\" >nul
 echo.
 echo 완료: %OUT%
 echo 다음 단계: release\jre 에 JRE 21, release\tools 에 WinSW 를 hwangso-settle.exe 로 넣고 setup.iss 컴파일

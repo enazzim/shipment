@@ -4,7 +4,7 @@
 ; 주의: 개발 PC 에 설치해 보다가 발견한 문제(개발용 hwangso 계정과 이름 충돌 → 전용 계정 hwangso_app, 덮어 설치 때 기존 서비스 정지·제거)를 고쳤다. 사무실 PC 에서의 확인은 아직 필요하다.
 
 #define AppName "황소작목반 출하·정산"
-#define AppVer "1.5.0"
+#define AppVer "1.5.1"
 
 [Setup]
 AppId={{7B1C2D55-5A0E-4C2B-9E55-1A2B3C4D5E6F}
@@ -37,6 +37,7 @@ Source: "release\tools\hwangso-settle.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "release\tools\hwangso-settle.xml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "release\tools\init-db.sql"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "release\open-app.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "release\open-app.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "hwangso.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "release\tools\mariadb.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall skipifsourcedoesntexist
 
