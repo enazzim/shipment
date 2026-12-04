@@ -44,6 +44,20 @@ export function draftFrom(m: Member): MemberDraft {
   };
 }
 
+/**
+ * 회원 순서를 한 칸 옮긴 전체 순서(서버 MemberService.move 와 같은 규칙).
+ * 화면에 보이는 회원(탈퇴 숨김이면 정상 회원만) 사이에서 이웃과 자리를 바꾼다. 끝에서 더 못 가면 그대로.
+ */
+export function movedOrder<T extends { id: number; status: string }>(ordered: T[], id: number, dir: 'up' | 'down', includeWithdrawn: boolean): T[] {
+  const full = [...ordered];
+  const visible = full.map((m, i) => (includeWithdrawn || m.status === 'ACTIVE' ? i : -1)).filter(i => i >= 0);
+  const at = full.findIndex(m => m.id === id);
+  if (at < 0) throw new Error('회원을 찾을 수 없습니다: ' + id);
+  const vi = visible.indexOf(at), vj = dir === 'up' ? vi - 1 : vi + 1;
+  if (vi >= 0 && vj >= 0 && vj < visible.length) [full[visible[vi]], full[visible[vj]]] = [full[visible[vj]], full[visible[vi]]];
+  return full;
+}
+
 const isInt = (s: string) => /^\d+$/.test(s.trim());
 
 /** 저장 전 화면에서 잡을 수 있는 입력 오류. 문제 없으면 null. (서버도 같은 규칙으로 다시 검사한다) */

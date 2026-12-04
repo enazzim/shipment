@@ -50,6 +50,12 @@ public class MemberController {
         service.update(id, m);
     }
 
+    /** 회원 순서(정산서·목록 순서)를 한 칸 위/아래로 옮긴다. 반장님이 지정한다(v1.6). 탈퇴 회원은 includeWithdrawn 일 때만 건너뛰지 않는다 */
+    @PostMapping("/{id}/move")
+    public void move(@PathVariable long id, @RequestParam String dir, @RequestParam(defaultValue = "false") boolean includeWithdrawn) {
+        service.move(id, dir, includeWithdrawn);
+    }
+
     @GetMapping("/{id}/withdraw-check")
     public MemberService.WithdrawCheck withdrawCheck(
             @PathVariable long id,

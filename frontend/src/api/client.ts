@@ -25,7 +25,7 @@ import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validat
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { computeIncuDeduction, piecesOfBoxes, type IncuDeductionResult } from '../domain/incuDeduction';
-import { draftFrom, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
+import { draftFrom, movedOrder, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
 import { addDays, localToday, weekStartTuesday } from '../domain/date';
 
 export interface Auction {
@@ -63,6 +63,8 @@ export interface Api {
   withdrawMember(id: number, req: StatusChangeReq): Promise<void>;
   rejoinMember(id: number, req: StatusChangeReq): Promise<void>;
   memberHistory(id: number): Promise<MemberHistory[]>;
+  /** 회원 순서(정산서·목록 순서)를 한 칸 위/아래로. 반장님이 지정한다 */
+  moveMember(id: number, dir: 'up' | 'down', includeWithdrawn?: boolean): Promise<void>;
   markets(): Promise<Market[]>;
   // F2 기준정보
   adminOutlets(): Promise<OutletAdmin[]>;
@@ -280,6 +282,7 @@ export const serverApi: Api = {
   withdrawMember: (id, req) => http('POST', `/api/members/${id}/withdraw`, req),
   rejoinMember: (id, req) => http('POST', `/api/members/${id}/rejoin`, req),
   memberHistory: id => http('GET', `/api/members/${id}/history`),
+  moveMember: (id, dir, includeWithdrawn = false) => http('POST', `/api/members/${id}/move` + q({ dir, includeWithdrawn })),
   markets: () => http('GET', '/api/markets'),
   adminOutlets: () => http('GET', '/api/master/outlets'),
   createOutlet: i => http('POST', '/api/master/outlets', i),
@@ -894,6 +897,10 @@ export function demoApi(): Api {
       history.get(id)?.push({ status: 'REJOINED', changedAt: req.at, reason: req.reason });
     },
     memberHistory: async id => [...(history.get(id) ?? [])],
+    moveMember: async (id, dir, includeWithdrawn = false) => {
+      const ordered = [...MEMBERS].sort((a, b) => a.sortOrder - b.sortOrder || a.memberNo - b.memberNo || a.id - b.id);
+      movedOrder(ordered, id, dir, includeWithdrawn).forEach((m, i) => { m.sortOrder = i + 1; });
+    },
     markets: async () => MARKETS.map(m => ({ ...m })),
     adminOutlets: async () => OUTLETS.map(o => ({ ...o, ...outletUse(o.code) })),
     createOutlet: async i => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftFrom, emptyDraft, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, withdrawIsClean } from './member';
+import { draftFrom, emptyDraft, movedOrder, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, withdrawIsClean } from './member';
 import type { Member } from './types';
 
 const base = () => emptyDraft({ memberNo: 3, sortOrder: 3 }, '2026-11-21');
@@ -101,6 +101,28 @@ describe('운송 담당 회원(v1.6: 운송비는 회원이 받는다)', () => {
   it('요청 본문에 운송 담당 표시가 실린다', () => {
     expect(toMemberInput({ ...filled(), transporter: true }).transporter).toBe(true);
     expect(toMemberInput(filled()).transporter).toBe(false);
+  });
+});
+
+describe('회원 순서 지정(v1.6: 반장님이 정한다)', () => {
+  const m = (id: number, status = 'ACTIVE') => ({ id, status });
+  const ids = (l: { id: number }[]) => l.map(x => x.id);
+  const L = [m(1), m(2), m(3, 'WITHDRAWN'), m(4)];
+
+  it('한 칸 위·아래로 이웃과 자리를 바꾼다', () => {
+    expect(ids(movedOrder(L, 2, 'up', true))).toEqual([2, 1, 3, 4]);
+    expect(ids(movedOrder(L, 2, 'down', true))).toEqual([1, 3, 2, 4]);
+  });
+  it('맨 위·맨 아래에서는 그대로', () => {
+    expect(ids(movedOrder(L, 1, 'up', true))).toEqual([1, 2, 3, 4]);
+    expect(ids(movedOrder(L, 4, 'down', true))).toEqual([1, 2, 3, 4]);
+  });
+  it('탈퇴 회원을 숨기면 보이는 회원끼리 바꾼다', () => {
+    expect(ids(movedOrder(L, 2, 'down', false))).toEqual([1, 4, 3, 2]);
+    expect(ids(movedOrder(L, 4, 'up', false))).toEqual([1, 4, 3, 2]);
+  });
+  it('없는 회원은 오류', () => {
+    expect(() => movedOrder(L, 99, 'up', true)).toThrow('찾을 수 없습니다');
   });
 });
 

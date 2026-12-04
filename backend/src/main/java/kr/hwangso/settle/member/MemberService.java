@@ -74,6 +74,29 @@ public class MemberService {
                 m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), true, chosen, m.lastFeeMonth(), m.sortOrder(), m.entryFeeAccountId(), m.transporter());
     }
 
+    /** 회원 순서를 한 칸 옮긴다. 화면에 보이는 회원(탈퇴 숨김이면 정상 회원만) 사이에서 이웃과 자리를 바꾸고, 전체 순번을 1부터 다시 매긴다. */
+    @Transactional
+    public void move(long id, String dir, boolean includeWithdrawn) {
+        if (!"up".equals(dir) && !"down".equals(dir)) throw new IllegalArgumentException("방향은 up 또는 down 이어야 합니다");
+        var full = new java.util.ArrayList<>(jdbc.sql("SELECT id, status = 'ACTIVE' FROM member ORDER BY sort_order, member_no, id")
+                .query((rs, n) -> new Object[]{rs.getLong(1), rs.getBoolean(2)}).list());
+        int at = -1;
+        var visible = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < full.size(); i++) {
+            if (includeWithdrawn || (Boolean) full.get(i)[1]) visible.add(i);
+            if ((Long) full.get(i)[0] == id) at = i;
+        }
+        if (at < 0) throw new IllegalArgumentException("회원을 찾을 수 없습니다: " + id);
+        int vi = visible.indexOf(at);
+        if (vi >= 0) {
+            int vj = "up".equals(dir) ? vi - 1 : vi + 1;
+            if (vj >= 0 && vj < visible.size()) java.util.Collections.swap(full, visible.get(vi), visible.get(vj));
+        }
+        for (int k = 0; k < full.size(); k++) {
+            jdbc.sql("UPDATE member SET sort_order = :s WHERE id = :id").param("s", k + 1).param("id", (Long) full.get(k)[0]).update();
+        }
+    }
+
     private void ensureNumberFree(int memberNo, long excludeId) {
         repo.activeNameByNo(memberNo, excludeId).ifPresent(name -> {
             throw new IllegalArgumentException("회원번호 %d번은 이미 %s 님이 쓰고 있습니다".formatted(memberNo, name));

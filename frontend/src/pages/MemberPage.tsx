@@ -25,6 +25,9 @@ export function MemberPage({ api }: { api: Api }) {
   }, [api, all]);
   useEffect(reload, [reload]);
 
+  const move = async (m: Member, dir: 'up' | 'down') => {
+    try { await api.moveMember(m.id, dir, all); setMsg(`${m.name} 님을 ${dir === 'up' ? '위' : '아래'}로 옮겼습니다`); reload(); } catch (e) { setLoadErr(errorMessage(e)); }
+  };
   const done = (message: string) => { setMode(null); setMsg(message); reload(); };
   // 패널이 열려 있으면 key 로 대상이 바뀔 때 폼 상태를 새로 시작한다.
   const key = mode ? `${mode.kind}-${'member' in mode ? mode.member.id : 'new'}` : '';
@@ -44,15 +47,20 @@ export function MemberPage({ api }: { api: Api }) {
         <MemberStatusPanel key={key} api={api} member={mode.member} mode={mode.kind} onDone={done} onCancel={() => setMode(null)} />
       )}
 
+      <p className="hint">정산서 출력·입금 처리·선별 입력 등 모든 목록의 회원 순서는 여기 순서(▲▼)를 따릅니다. 반장님이 정합니다.</p>
       {loadErr && <p className="bad" role="alert">회원 목록을 불러오지 못했습니다: {loadErr}</p>}
       <table className="list">
         <thead>
-          <tr><th>번호</th><th>이름</th><th>상태</th><th>가입일</th><th>연락처</th><th>입회비</th><th>운송</th><th>회비 공제 월</th><th>입금계좌</th><th>관리</th></tr>
+          <tr><th>순서</th><th>번호</th><th>이름</th><th>상태</th><th>가입일</th><th>연락처</th><th>입회비</th><th>운송</th><th>회비 공제 월</th><th>입금계좌</th><th>관리</th></tr>
         </thead>
         <tbody>
-          {list.length === 0 && !loadErr && <tr><td colSpan={10} className="empty">등록된 회원이 없습니다. “+ 신규 회원 등록”으로 시작하세요.</td></tr>}
-          {list.map(m => (
+          {list.length === 0 && !loadErr && <tr><td colSpan={11} className="empty">등록된 회원이 없습니다. “+ 신규 회원 등록”으로 시작하세요.</td></tr>}
+          {list.map((m, i) => (
             <tr key={m.id} className={m.status === 'WITHDRAWN' ? 'muted' : undefined}>
+              <td className="act">
+                <button aria-label={`${m.name} 위로`} disabled={i === 0} onClick={() => void move(m, 'up')}>▲</button>{' '}
+                <button aria-label={`${m.name} 아래로`} disabled={i === list.length - 1} onClick={() => void move(m, 'down')}>▼</button>
+              </td>
               <td>{m.memberNo}</td><td>{m.name}</td><td>{m.status === 'ACTIVE' ? '정상' : `탈퇴 ${m.withdrawnAt ?? ''}`}</td>
               <td>{m.joinedAt}</td><td>{m.phone ?? ''}</td><td>{won(m.entryFeePaid)}</td>
               <td>{[m.transportApplied ? `이용 → ${m.transporterName ?? '담당 미정'}` : '', m.transporter ? '운송 담당' : ''].filter(Boolean).join(' · ')}</td>
