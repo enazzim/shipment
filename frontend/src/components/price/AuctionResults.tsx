@@ -10,17 +10,15 @@ import { won } from '../../domain/settlement';
 interface AverageProps {
   api: Api;
   grades: Outlet[];
-  /** 입고일(기준일). 이 날 입고한 건에 적용되는 평균을 보여 준다 */
-  date: string;
+  /** 정산 기간: 이 기간 공판 결과 전체로 평균을 낸다 */
   from: string;
   to: string;
-  days: number;
   roundingLabel: string;
   version: number;
 }
 
 /** 평균 시세 = 총금액 ÷ 총수량(설정한 끝수 처리). 정산이 쓰는 값을 서버에서 그대로 받아 보여 준다. */
-export function AveragePanel({ api, grades, date, from, to, days, roundingLabel, version }: AverageProps) {
+export function AveragePanel({ api, grades, from, to, roundingLabel, version }: AverageProps) {
   const [rows, setRows] = useState<Auction[]>([]);
   const [avg, setAvg] = useState<Record<string, number>>({});
   const [err, setErr] = useState('');
@@ -36,7 +34,7 @@ export function AveragePanel({ api, grades, date, from, to, days, roundingLabel,
   const totals = totalsByCode(rows);
   return (
     <div>
-      <h2>등급별 평균 시세 <small>입고일 {date} 기준 · {from} ~ {to} ({days}일)</small></h2>
+      <h2>등급별 평균 시세 <small>정산 기간 {from} ~ {to}</small></h2>
       <table className="list avg-table">
         <thead><tr><th>등급</th><th>수량</th><th>금액</th><th>평균 시세 <small>({roundingLabel})</small></th></tr></thead>
         <tbody>

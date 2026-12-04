@@ -15,12 +15,12 @@ import {
   LedgerStore, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
-import { byOutletFrom, detailFrom, intakeFrom, yearlyFrom, type ByOutlet, type Detail, type IntakeReport, type SettleFact, type Yearly } from '../domain/report';
+import { byOutletFrom, detailFrom, yearlyFrom, type ByOutlet, type Detail, type SettleFact, type Yearly } from '../domain/report';
 import {
   checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar, transferInfo,
 } from '../domain/settlementFlow';
-import { DEFAULT_CHECK, DEFAULT_CONTI_BOXES, cleanMemo, isEmptyRow, rawCheck, rawWarning, sameOverRequested, sameRaw, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
-import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateContiBoxes, validateOutletDraft, validateWindowDays } from '../domain/master';
+import { DEFAULT_CHECK, cleanMemo, isEmptyRow, sameMemo, sameOverRequested, validateCheckRules, validateSave, type CheckRules } from '../domain/receipt';
+import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft } from '../domain/master';
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { draftFrom, validateDraft } from '../domain/member';
@@ -79,7 +79,7 @@ export interface Api {
   createIssuer(i: IssuerInput): Promise<{ id: number }>;
   updateIssuer(id: number, i: IssuerInput): Promise<void>;
   grid(date: string, seq: number): Promise<ReceiptGrid>;
-  saveGrid(date: string, seq: number, rows: (Pick<GridRow, 'memberId' | 'packingBoxes' | 'qty'> & Partial<Pick<GridRow, 'rawConti' | 'lossBoxes' | 'memo'>>)[]): Promise<ReceiptGrid>;
+  saveGrid(date: string, seq: number, rows: (Pick<GridRow, 'memberId' | 'packingBoxes' | 'qty'> & Partial<Pick<GridRow, 'memo'>>)[]): Promise<ReceiptGrid>;
   /** 최근 입력 현황(날짜·회차별 회원 수·환산 박스) */
   receiptSummary(from: string, to: string): Promise<ReceiptDay[]>;
   weekly(date: string): Promise<{ weekStart: string; prices: Record<string, number> }>;
@@ -110,7 +110,6 @@ export interface Api {
   yearlySales(year: number, includeNh: boolean): Promise<Yearly>;
   salesByOutlet(from: string, to: string): Promise<ByOutlet>;
   /** 원물 대조표: 정산 여부와 상관없이 입력된 입고 전체(선별 대기·미정산 포함). onlyIssues 면 확인이 필요한 건만 */
-  intakeReport(from: string, to: string, onlyIssues: boolean): Promise<IntakeReport>;
   /** 관리(F11): 로그인, 백업·복구, 변경 이력. 데모 모드에서는 로그인이 없고 백업·복구는 쓸 수 없다 */
   authStatus(): Promise<AuthStatus>;
   authSetup(password: string): Promise<void>;
@@ -197,7 +196,6 @@ export const reportXlsxUrl = {
   detail: (memberId: number, from: string, to: string) => '/api/reports/member-detail.xlsx' + q({ memberId, from, to }),
   yearly: (year: number, includeNh: boolean) => '/api/reports/yearly.xlsx' + q({ year, includeNh }),
   byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
-  intake: (from: string, to: string, onlyIssues: boolean) => '/api/reports/intake.xlsx' + q({ from, to, onlyIssues }),
 };
 
 /** 이체 목록 엑셀 주소(인터넷뱅킹 대량이체용. onlyPending 이면 이체 완료 표시된 건은 뺀다) */
@@ -282,7 +280,6 @@ export const serverApi: Api = {
   memberDetail: (memberId, from, to) => http('GET', '/api/reports/member-detail' + q({ memberId, from, to })),
   yearlySales: (year, includeNh) => http('GET', '/api/reports/yearly' + q({ year, includeNh })),
   salesByOutlet: (from, to) => http('GET', '/api/reports/by-outlet' + q({ from, to })),
-  intakeReport: (from, to, onlyIssues) => http('GET', '/api/reports/intake' + q({ from, to, onlyIssues })),
   authStatus: () => http('GET', '/api/auth/status'),
   authSetup: async password => { await http('POST', '/api/auth/setup', { password }); },
   authLogin: async password => { await http('POST', '/api/auth/login', { password }); },
@@ -369,14 +366,14 @@ const MARKETS: Market[] = ['대구', '서울', '진주', '대전', '부산'].map
 const weekStart = weekStartTuesday;   // 주간 시세는 화요일에 시작
 
 function demoApi(): Api {
-  type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED'; raw: number; loss: number; memo: string };
+  type Rec = { id: number; memberId: number; date: string; seq: number; packing: number; qty: Record<string, number>; status: 'OPEN' | 'SETTLED'; memo: string };
   let seqId = 1;
   const receipts: Rec[] = [];
   const weekly = new Map<string, Record<string, number>>();
   const auctions: Auction[] = [];
 
   // 예시 데이터: 기존 정산서(입고 10/30) 재현
-  receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN', raw: 9, loss: 0, memo: '' });   // 원물 9콘티 = 18박스 = 이마트 14 + 쿠팡 2콘티(4)
+  receipts.push({ id: seqId++, memberId: 1, date: '2026-10-30', seq: 1, packing: 2, qty: { EMART: 14, CP2: 2 }, status: 'OPEN', memo: '' });   // 선별: 이마트 14 + 쿠팡 2콘티(4) = 18박스
   weekly.set(weekStart('2026-10-30'), { EMART: 19000, CP1: 15000, CP2: 13500 });
 
   const toRow = (m: Member, date: string, seq: number): GridRow => {
@@ -388,7 +385,7 @@ function demoApi(): Api {
     return { memberId: m.id, memberNo: m.memberNo, name: m.name, receiptId: r?.id ?? null, status: r?.status ?? null,
       packingBoxes: r?.packing ?? 0, qty: r ? { ...r.qty } : {},
       prevDate: prev?.date ?? null, prevPacking: prev?.packing ?? 0, prevQty: prev ? { ...prev.qty } : {},
-      rawConti: r?.raw ?? 0, lossBoxes: r?.loss ?? 0, memo: r?.memo ?? '' };
+      memo: r?.memo ?? '' };
   };
 
   // 회원 데모 상태(서버와 같은 규칙: 번호 중복·상태 검사·회비 월·재가입 시 번호 복원)
@@ -417,7 +414,7 @@ function demoApi(): Api {
       ['NH_COMMISSION', 0.1, '이마트 농협 수수료(참고)']] as [string, number, string][]
   ).map(([type, value, memo], i) => ({ id: i + 1, type, value, effectiveFrom: '2025-10-01', memo }));
   let checkState: CheckRules = { ...DEFAULT_CHECK };
-  let settingsState: MasterSettings = { commissionRounding: 'NONE', avgPriceRounding: 'NONE', avgPriceWindowDays: 7, rawContiBoxes: DEFAULT_CONTI_BOXES, suppliesMenu: true };
+  let settingsState: MasterSettings = { commissionRounding: 'NONE', avgPriceRounding: 'NONE', suppliesMenu: true };
   const issuerRows: Issuer[] = [
     { id: 1, name: '황소작목반', isDefault: true }, { id: 2, name: '농업회사법인 진주농원', isDefault: false },
   ];
@@ -517,11 +514,9 @@ function demoApi(): Api {
     const manual = checkManual(req.manualDeductions);
 
     const wk = weekly.get(weekStart(r.date)) ?? {};
-    const to = addDays(r.date, settingsState.avgPriceWindowDays);   // 기준정보의 평균 시세 기간(서버와 같음)
+    const to = addDays(r.date, 7);   // (v1.5 3단계에서 정산 기간 전체로 바뀐다)
     const warnings: string[] = [];
-    const sortedBoxes = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
-    const rawNote = rawWarning(r.raw, rawCheck(r.raw, settingsState.rawContiBoxes, sortedBoxes, r.loss));
-    const notices: string[] = rawNote ? [rawNote] : [];   // 참고용 — 확정을 막지 않는다
+    const notices: string[] = [];   // 참고용 — 확정을 막지 않는다
     const appliedPrices: Record<string, number> = {};
     const priceSource: Record<string, string> = {};
     const lines = OUTLETS.filter(o => r.qty[o.code]).map(o => {
@@ -558,18 +553,13 @@ function demoApi(): Api {
       }
     }
     extras.push(...manual);
-    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied,
-      transportBoxes: r.raw > 0 ? r.raw * settingsState.rawContiBoxes : null, extras });
-    if (m.transportApplied && r.raw <= 0) {
-      notices.push('운송비를 선별 박스 기준으로 계산했습니다(원물 입고 콘티가 입력되지 않았습니다). 원물 콘티를 입력하면 입고 박스 기준으로 계산됩니다.');
-    }
+    const result = calculate({ lines, packingBoxesUsed: r.packing, transportApplied: m.transportApplied, extras });
 
     const prev = latestOfReceipt(r.id);
     const prevConfirmed = prev?.status === 'CONFIRMED' ? prev : undefined;
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
     return { receiptId: r.id, memberId: m.id, memberName: m.name, memberNo: m.memberNo, receiptDate: r.date,
       settleDate, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
-      intake: r.raw > 0 ? { rawConti: r.raw, rawBoxes: r.raw * settingsState.rawContiBoxes, lossBoxes: r.loss } : null,
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
@@ -759,10 +749,6 @@ function demoApi(): Api {
       const ok = (v: string) => ROUNDING_OPTIONS.some(o => o.value === v);
       if (!ok(s.commissionRounding)) throw new Error('수수료 끝수 처리 방식을 선택해 주세요');
       if (!ok(s.avgPriceRounding)) throw new Error('공판장 평균 시세 끝수 처리 방식을 선택해 주세요');
-      const err = validateWindowDays(String(s.avgPriceWindowDays));
-      if (err) throw new Error(err);
-      const err2 = validateContiBoxes(String(s.rawContiBoxes));
-      if (err2) throw new Error(err2);
       settingsState = { ...s };
       return { ...settingsState };
     },
@@ -813,7 +799,7 @@ function demoApi(): Api {
       Object.assign(x, { name, representative: i.representative?.trim() || null, address: i.address?.trim() || null, phone: i.phone?.trim() || null });
       if (wantDefault && !x.isDefault) issuerRows.forEach(v => { v.isDefault = v.id === id; });
     },
-    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)), rawContiBoxes: settingsState.rawContiBoxes }),
+    grid: async (date, seq) => ({ date, seq, outlets: OUTLETS.filter(o => o.active).map(o => ({ ...o })), rows: activeMembers().map(m => toRow(m, date, seq)) }),
     // 서버와 같은 규칙: 먼저 전체를 검증(하나라도 틀리면 아무것도 저장 안 함), 요청에 든 출고처만 반영, 정산된 입고는 거부
     saveGrid: async (date, seq, rows) => {
       const info = Object.fromEntries(OUTLETS.map(o => [o.code, { name: o.name, active: o.active }]));
@@ -823,17 +809,16 @@ function demoApi(): Api {
         const idx = receipts.findIndex(x => x.memberId === row.memberId && x.date === date && x.seq === seq);
         const cur = idx >= 0 ? receipts[idx] : undefined;
         if (cur?.status === 'SETTLED') {
-          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameRaw(cur.raw, cur.loss, cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 입고는 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
+          if (!sameOverRequested(cur.qty, cur.packing, row) || !sameMemo(cur.memo, row)) throw new Error(`${names.get(row.memberId)} 님의 선별은 이미 정산되어 바꿀 수 없습니다. 재정산으로 고쳐 주세요`);
           continue;
         }
         if (!cur && isEmptyRow(row)) continue;
         const after: Record<string, number> = { ...(cur?.qty ?? {}) };
         for (const [code, n] of Object.entries(row.qty ?? {})) { if (n && n > 0) after[code] = n; else delete after[code]; }
-        const raw = row.rawConti ?? cur?.raw ?? 0, loss = row.lossBoxes ?? cur?.loss ?? 0;
         const memo = row.memo == null ? (cur?.memo ?? '') : cleanMemo(row.memo);
-        if (row.packingBoxes === 0 && Object.keys(after).length === 0 && raw === 0 && loss === 0 && !memo) { if (cur) receipts.splice(idx, 1); continue; }
-        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; cur.raw = raw; cur.loss = loss; cur.memo = memo; }
-        else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN', raw, loss, memo });
+        if (row.packingBoxes === 0 && Object.keys(after).length === 0 && !memo) { if (cur) receipts.splice(idx, 1); continue; }
+        if (cur) { cur.packing = row.packingBoxes; cur.qty = after; cur.memo = memo; }
+        else receipts.push({ id: seqId++, memberId: row.memberId, date, seq, packing: row.packingBoxes, qty: after, status: 'OPEN', memo });
       }
       return api.grid(date, seq);
     },
@@ -899,9 +884,8 @@ function demoApi(): Api {
     pending: async () => receipts.filter(r => r.status === 'OPEN').map(r => {
       const m = MEMBERS.find(x => x.id === r.memberId)!;
       const sorted = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
-      const c = rawCheck(r.raw, settingsState.rawContiBoxes, sorted, r.loss);
       return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq,
-        lines: Object.keys(r.qty).length, rawConti: r.raw, rawBoxes: c.rawBoxes, sortedBoxes: sorted, lossBoxes: r.loss, diff: c.diff, check: c.status, memo: r.memo };
+        lines: Object.keys(r.qty).length, sortedBoxes: sorted, memo: r.memo };
     }),
     preview: async req => previewDemo(req),
     confirm: async req => ({ settlementId: confirmDemo(req) }),
@@ -975,15 +959,6 @@ function demoApi(): Api {
     },
     yearlySales: async (year, includeNh) => yearlyFrom(demoFacts(), year, includeNh),
     salesByOutlet: async (from, to) => byOutletFrom(demoFacts(), from, to),
-    intakeReport: async (from, to, onlyIssues) => intakeFrom(receipts.map(r => {
-      const m = MEMBERS.find(x => x.id === r.memberId)!;
-      const confirmed = settlements.some(s => s.receiptId === r.id && s.status === 'CONFIRMED');
-      return {
-        receiptId: r.id, date: r.date, seq: r.seq, memberId: m.id, memberNo: m.memberNo, memberName: m.name, rawConti: r.raw,
-        rawBoxesSnapshot: confirmed && r.raw > 0 ? r.raw * settingsState.rawContiBoxes : null,
-        sortedBoxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0), lossBoxes: r.loss, settled: r.status === 'SETTLED', memo: r.memo,
-      };
-    }), from, to, onlyIssues, settingsState.rawContiBoxes),
     authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
     authSetup: async () => { /* 데모 모드는 로그인이 없다 */ },
     authLogin: async () => { /* 데모 모드는 로그인이 없다 */ },
@@ -1024,7 +999,7 @@ function demoApi(): Api {
     analysisIncu: async (from, to, lag, tolerance) => {
       const items = incu.listItems();
       return incuCompareFrom(MEMBERS, incu.listIssues().map(i => ({ memberId: i.memberId, issueDate: i.issueDate, units: i.qty, expectedPerUnit: items.find(x => x.id === i.itemId)?.expectedBoxes ?? 0 })),
-        receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0), rawBoxes: r.raw * settingsState.rawContiBoxes })),
+        receipts.map(r => ({ memberId: r.memberId, date: r.date, boxes: OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0) })),
         from, to, lag ?? 10, tolerance ?? 0.1);
     },
     analysisGradeRatio: async (span, date) => gradeRatioFrom(demoFacts(), OUTLETS, span, date, 7),

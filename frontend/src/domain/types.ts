@@ -77,9 +77,6 @@ export interface RateInput {
 export interface MasterSettings {
   commissionRounding: string;
   avgPriceRounding: string;
-  avgPriceWindowDays: number;
-  /** 원물 1콘티 = 종이박스 몇 개(원물 대조·운송비 기준) */
-  rawContiBoxes: number;
   /** 소모품(인큐·종이박스) 메뉴 표시. 끄면 탭·정산의 인큐 선택·R2 분석이 숨겨지고 데이터는 그대로 */
   suppliesMenu: boolean;
 }
@@ -137,10 +134,6 @@ export interface GridRow {
   prevDate: string | null;
   prevPacking: number;
   prevQty: Record<string, number>;
-  /** 원물 입고: 회원이 가져온 원물 콘티 수(선별 전). 환산 박스 = rawConti × ReceiptGrid.rawContiBoxes */
-  rawConti: number;
-  /** 선별 손실(폐기·불량) 박스. 선별비 대상이 아니다 */
-  lossBoxes: number;
   /** 비고(잔량·"박스가 모자라 누구에게 받았다" 등) */
   memo: string;
 }
@@ -159,8 +152,6 @@ export interface ReceiptGrid {
   seq: number;
   outlets: Outlet[];
   rows: GridRow[];
-  /** 원물 콘티 1개의 종이박스 환산값(기준 설정, 기본 2) */
-  rawContiBoxes: number;
 }
 
 export type DeductionType =
@@ -211,23 +202,18 @@ export interface SettlementInput {
   lines: OutletLine[];
   packingBoxesUsed: number;
   transportApplied: boolean;
-  /** 운송비 대상 박스(입고 원물 콘티 × 환산). 없으면 선별 환산 박스 합(원물 미입력 입고) */
-  transportBoxes?: number | null;
   extras: ExtraDeduction[];
 }
 
 export interface PendingReceipt {
   receiptId: number; memberId: number; memberNo: number; memberName: string;
   receiptDate: string; seq: number;
-  /** 선별 결과(출고처) 줄 수. 0 이면 선별 대기 — 정산할 수 없다 */
+  /** 선별 결과(출고처) 줄 수 */
   lines: number;
-  /** 원물 대조(참고용, 확정은 막지 않는다). check: EMPTY / WAITING / NO_RAW / MATCH / DIFF */
-  rawConti: number; rawBoxes: number; sortedBoxes: number; lossBoxes: number; diff: number;
-  check: RawCheckStatus;
+  /** 선별 환산 박스 합 */
+  sortedBoxes: number;
   memo: string;
 }
-
-export type RawCheckStatus = 'EMPTY' | 'WAITING' | 'NO_RAW' | 'MATCH' | 'DIFF';
 
 /** 이 입고의 앞선 확정 정산. 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
 export interface PreviousSettlement {
@@ -247,15 +233,10 @@ export interface Preview {
   receiptDate: string; settleDate: string;
   appliedPrices: Record<string, number>; priceSource: Record<string, string>;
   result: SettlementResult; rates: RateSnapshot; warnings: string[];
-  /** 참고용 안내(원물·선별 수량 차이 등). warnings 와 달리 정산 확정을 막지 않는다 */
+  /** 참고용 안내. warnings 와 달리 정산 확정을 막지 않는다 */
   notices?: string[];
-  /** 정산서에 싣는 원물 입고 요약(원물이 입력되지 않은 입고는 null) */
-  intake?: RawIntake | null;
   previous?: PreviousSettlement | null;
 }
-
-/** 원물 입고 요약: 원물 콘티, 그때의 환산 박스, 선별 손실 박스 */
-export interface RawIntake { rawConti: number; rawBoxes: number; lossBoxes: number }
 
 /** NORMAL 처음 이체 / EXTRA 재정산 차액 이체 / CARRY 입금액 0 이하(이월) / OVERPAID 과지급(다음 정산에서 차감) / SAME 이미 보낸 금액과 같음 */
 export type TransferKind = 'NORMAL' | 'EXTRA' | 'CARRY' | 'OVERPAID' | 'SAME';

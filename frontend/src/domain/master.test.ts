@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GROUP_DEFAULTS, RATE_META, applyRounding, canMove, emptyOutletDraft, formatRateValue, moveIds, orderIds,
   percentToRatio, rateStatuses, rateTextFromValue, rateValueFromText, ratioToPercent, toOutletInput,
-  validateOutletDraft, validateContiBoxes, validateRateText, validateWindowDays, type OrderItem,
+  validateOutletDraft, validateRateText, type OrderItem,
 } from './master';
 import type { RateRow } from './types';
 
@@ -129,6 +129,7 @@ describe('끝수 처리(서버와 같은 계산, 화면 예시용)', () => {
     expect(applyRounding('HUNDRED_HALF_UP', 4326)).toBe(4300);    // 계획서 9장: 4,326 → 4,300
     expect(applyRounding('TEN_DOWN', 23147)).toBe(23140);          // 공판장 평균 시세 23,147 → 23,140
     expect(applyRounding('NONE', 4326)).toBe(4326);
+    expect(applyRounding('NONE', 23147.05)).toBe(23147);        // v1.5: 원 미만 버림
   });
 
   it('반올림 경계', () => {
@@ -136,17 +137,5 @@ describe('끝수 처리(서버와 같은 계산, 화면 예시용)', () => {
     expect(applyRounding('TEN_HALF_UP', 4324)).toBe(4320);
     expect(applyRounding('HUNDRED_HALF_UP', 4350)).toBe(4400);
     expect(applyRounding('HUNDRED_HALF_UP', 4349)).toBe(4300);
-  });
-
-  it('평균 시세 기간은 1~31일', () => {
-    expect(validateWindowDays('7')).toBeNull();
-    expect(validateWindowDays('31')).toBeNull();
-    for (const bad of ['0', '32', '', '1.5', 'a']) expect(validateWindowDays(bad), bad).not.toBeNull();
-  });
-
-  it('원물 1콘티의 종이박스 수는 1~10', () => {
-    expect(validateContiBoxes('2')).toBeNull();
-    expect(validateContiBoxes('10')).toBeNull();
-    for (const bad of ['0', '11', '', '2.5', 'a']) expect(validateContiBoxes(bad), bad).not.toBeNull();
   });
 });

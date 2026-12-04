@@ -14,13 +14,6 @@ class AnalysisRulesTest {
     }
 
     @Test
-    void basisBoxes() {
-        assertEquals(560, AnalysisRules.basisBoxes(560, 540));
-        assertEquals(540, AnalysisRules.basisBoxes(0, 540));
-        assertEquals(0, AnalysisRules.basisBoxes(0, 0));
-    }
-
-    @Test
     void weekStartsTuesday() {
         var r = AnalysisRules.range(WEEK, LocalDate.of(2026, 11, 22), 7);   // 일요일
         assertEquals(LocalDate.of(2026, 11, 17), r.from());                 // 화요일

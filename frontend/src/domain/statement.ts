@@ -1,4 +1,4 @@
-import type { Outlet, Preview, RawIntake } from './types';
+import type { Outlet, Preview } from './types';
 import { DEDUCTION_LABEL } from './types';
 
 /** 정산서 한 장의 내용. 서버가 확정된 정산에서 만드는 값과 같은 모양이며, null 인 칸은 빈칸이다. */
@@ -19,13 +19,7 @@ export interface StatementDoc {
   payout: number;
   carryOver: boolean;
   note: string | null;
-  /** 원물 입고 요약(확정 시점 스냅샷). 없으면 원물 줄을 그리지 않는다 */
-  intake?: RawIntake | null;
 }
-
-/** 정산서 머리글 아래 한 줄(서버 RawIntake.line 과 같은 문구). 원물이 없으면 null */
-export const intakeText = (d: Pick<StatementDoc, 'intake' | 'totalBoxes'>): string | null =>
-  d.intake ? `원물 ${d.intake.rawConti}콘티(${d.intake.rawBoxes}박스) → 선별 ${d.totalBoxes}박스 · 손실 ${d.intake.lossBoxes}박스` : null;
 
 const FIXED = ['SORTING', 'PACKING_BOX', 'FREIGHT', 'COMMISSION', 'TRANSPORT'];
 
@@ -62,7 +56,6 @@ export function docFromPreview(p: Preview, outlets: Outlet[], issuer: string, ex
       : { label: DEDUCTION_LABEL[d.type], qty: null, unitPrice: null, amount: d.amount, remark: d.memo }),
     deductionTotal: r.deductionTotal, payout: r.payout, carryOver: r.carryOverToNext > 0,
     note: statementNote(status),
-    intake: p.intake ?? null,
   };
 }
 
@@ -71,7 +64,7 @@ export const withIssuer = (d: StatementDoc, issuerName: string): StatementDoc =>
 
 /** A4 한 쪽에 들어가도록 줄이 많을 때의 글자·간격 배율(1 이 기본, 최소 0.5) */
 export function statementScale(d: StatementDoc): number {
-  const rows = d.outlets.length + d.deductions.length + 6 + (d.intake ? 1 : 0);   // 머리 2줄·합계 줄·원물 줄 포함
+  const rows = d.outlets.length + d.deductions.length + 6;   // 머리 2줄·합계 줄 포함
   const memoLines = d.deductions.reduce((s, x) => s + Math.max(0, Math.ceil((x.remark?.length ?? 0) / 18) - 1), 0)
     + d.outlets.reduce((s, x) => s + Math.max(0, Math.ceil((x.remark?.length ?? 0) / 18) - 1), 0);
   const total = rows + memoLines;

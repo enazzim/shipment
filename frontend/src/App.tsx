@@ -16,7 +16,7 @@ import { HelpPage } from './pages/HelpPage';
 import { backupWarning, type AuthStatus } from './domain/admin';
 
 const TABS = [
-  { key: 'receipt', label: '입고 입력' },
+  { key: 'receipt', label: '선별 입력' },
   { key: 'price', label: '시세' },
   { key: 'settle', label: '정산' },
   { key: 'incu', label: '소모품' },
@@ -35,7 +35,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('receipt');
   const [warning, setWarning] = useState<string | null>(null);
   const [help, setHelp] = useState(false);   // 사용설명서를 화면 위에 덮어 보여 주는 중(아래 화면은 그대로 두어 입력하던 내용이 유지된다)
-  const receiptDirty = useRef(false);   // 입고 입력에 저장하지 않은 변경이 있으면 탭을 옮길 때 물어본다
+  const receiptDirty = useRef(false);   // 선별 입력에 저장하지 않은 변경이 있으면 탭을 옮길 때 물어본다
   const onReceiptDirty = useCallback((d: boolean) => { receiptDirty.current = d; }, []);
   const [supplies, setSupplies] = useState(true);   // 소모품 메뉴 표시(기준정보에서 켜고 끈다)
   useEffect(() => { connectApi().then(setApi); }, []);
@@ -71,7 +71,7 @@ export default function App() {
   const goTab = (next: Tab) => {
     if (next === tab) { setHelp(false); return; }
     if (tab === 'receipt' && receiptDirty.current
-      && !window.confirm('입고 입력에 저장하지 않은 변경이 있습니다.\n다른 화면으로 이동하면 입력한 내용이 사라집니다. 이동할까요?')) return;
+      && !window.confirm('선별 입력에 저장하지 않은 변경이 있습니다.\n다른 화면으로 이동하면 입력한 내용이 사라집니다. 이동할까요?')) return;
     setHelp(false);
     setTab(next);
   };

@@ -1,6 +1,5 @@
 import type { OutletGroup } from './types';
 import { addDays } from './date';
-import { rawCheck, type RawStatus } from './receipt';
 
 // 조회(F7): 확정된 정산의 저장된 값만 합친다. 기간·연도는 입고일 기준. 서버 ReportService/ReportRules 와 같은 규칙(데모 모드와 화면 미리 검사용).
 
@@ -115,72 +114,3 @@ export function byOutletFrom(facts: SettleFact[], from: string, to: string): ByO
 }
 
 export const MONTH_LABELS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
-
-// ───────────── 원물 대조표(서버 IntakeReportRules 와 같은 규칙) ─────────────
-// 입고 한 건(회원 × 입고일 × 회차)마다 원물과 선별 결과를 대조하고 입고일별 작목반 합계를 만든다. 정산 여부와 상관없이 입력된 입고를 모두 본다.
-
-export interface IntakeInput {
-  receiptId: number; date: string; seq: number; memberId: number; memberNo: number; memberName: string;
-  rawConti: number;
-  /** 정산이 확정된 건의 확정 시점 환산 박스. 없으면 현재 환산값으로 계산 */
-  rawBoxesSnapshot: number | null;
-  sortedBoxes: number; lossBoxes: number; settled: boolean; memo: string | null;
-}
-export interface IntakeRow {
-  receiptId: number; date: string; seq: number; memberId: number; memberNo: number; memberName: string;
-  rawConti: number; rawBoxes: number; sortedBoxes: number; lossBoxes: number; diff: number;
-  status: RawStatus; settled: boolean; memo: string;
-}
-/** diff 는 대조할 수 있는 건(일치·차이)만 더한다. 선별 대기·원물 미입력은 건수로만 센다 */
-export interface IntakeDay {
-  date: string; receipts: number; rawConti: number; rawBoxes: number; sortedBoxes: number; lossBoxes: number;
-  diff: number; diffCount: number; waitingCount: number; noRawCount: number;
-}
-export interface IntakeReport {
-  from: string; to: string; onlyIssues: boolean; contiBoxes: number; rows: IntakeRow[]; days: IntakeDay[];
-  diffCount: number; waitingCount: number; noRawCount: number;
-}
-
-/** 확정이 필요한 상태가 아니라 '확인이 필요한' 상태(차이·선별 대기·원물 미입력) */
-export const needsAttention = (s: RawStatus): boolean => s === 'DIFF' || s === 'WAITING' || s === 'NO_RAW';
-
-export const RAW_STATUS_LABEL: Record<RawStatus, string> = { EMPTY: '', MATCH: '일치', DIFF: '차이 있음', WAITING: '선별 대기', NO_RAW: '원물 미입력' };
-
-export function intakeFrom(inputs: IntakeInput[], from: string, to: string, onlyIssues: boolean, contiBoxes: number): IntakeReport {
-  checkPeriod(from, to);
-  const all: IntakeRow[] = inputs
-    .filter(i => i.date >= from && i.date <= to)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq || a.memberNo - b.memberNo)
-    .map(i => {
-      const c = rawCheck(i.rawConti, contiBoxes, i.sortedBoxes, i.lossBoxes);
-      // 확정된 건은 확정 시점 환산 박스를 쓴다(이후 환산 설정이 바뀌어도 그대로)
-      const rawBoxes = i.rawBoxesSnapshot ?? c.rawBoxes;
-      const diff = rawBoxes - (i.sortedBoxes + i.lossBoxes);
-      const status: RawStatus = c.status === 'MATCH' || c.status === 'DIFF' ? (diff === 0 ? 'MATCH' : 'DIFF') : c.status;
-      return {
-        receiptId: i.receiptId, date: i.date, seq: i.seq, memberId: i.memberId, memberNo: i.memberNo, memberName: i.memberName,
-        rawConti: i.rawConti, rawBoxes, sortedBoxes: i.sortedBoxes, lossBoxes: i.lossBoxes, diff: status === 'NO_RAW' ? 0 : diff,
-        status, settled: i.settled, memo: i.memo ?? '',
-      };
-    });
-
-  // 입고일별 합계는 필터와 상관없이 그날 전체 기준
-  const byDay = new Map<string, IntakeDay>();
-  for (const r of all) {
-    const d = byDay.get(r.date) ?? { date: r.date, receipts: 0, rawConti: 0, rawBoxes: 0, sortedBoxes: 0, lossBoxes: 0, diff: 0, diffCount: 0, waitingCount: 0, noRawCount: 0 };
-    d.receipts++; d.rawConti += r.rawConti; d.rawBoxes += r.rawBoxes; d.sortedBoxes += r.sortedBoxes; d.lossBoxes += r.lossBoxes;
-    if (r.status === 'MATCH' || r.status === 'DIFF') d.diff += r.diff;
-    if (r.status === 'DIFF') d.diffCount++;
-    if (r.status === 'WAITING') d.waitingCount++;
-    if (r.status === 'NO_RAW') d.noRawCount++;
-    byDay.set(r.date, d);
-  }
-  return {
-    from, to, onlyIssues, contiBoxes,
-    rows: onlyIssues ? all.filter(r => needsAttention(r.status)) : all,
-    days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    diffCount: all.filter(r => r.status === 'DIFF').length,
-    waitingCount: all.filter(r => r.status === 'WAITING').length,
-    noRawCount: all.filter(r => r.status === 'NO_RAW').length,
-  };
-}

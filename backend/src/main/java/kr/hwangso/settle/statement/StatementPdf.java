@@ -111,10 +111,9 @@ public final class StatementPdf {
             String in = "입고일자 " + d.receiptDate(), st = "정산일자 " + d.settleDate();
             text(cs, bold, 12, W / 2 - width(bold, in, 12) / 2, H - 108, in);
             text(cs, bold, 12, LEFT + WIDTH - width(bold, st, 12), H - 108, st);
-            if (d.intakeLine() != null) text(cs, font, 11, LEFT, H - 128, d.intakeLine());
             if (d.note() != null) {
                 cs.setNonStrokingColor(new Color(0xC0, 0x1F, 0x1F));
-                text(cs, bold, 11, LEFT, d.intakeLine() != null ? H - 142 : H - 128, d.note());
+                text(cs, bold, 11, LEFT, H - 128, d.note());
                 cs.setNonStrokingColor(Color.BLACK);
             }
 

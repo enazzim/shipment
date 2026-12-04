@@ -44,15 +44,13 @@ describe('정산 계산 (서버 SettlementCalculatorTest 와 같은 기대값)',
     expect(r.carryOverToNext).toBe(35000);
   });
 
-  it('운송비: 입고 원물 박스(콘티 × 2)가 있으면 그 기준, 없으면 선별 박스, 미이용이면 0원', () => {
+  it('운송비: 선별 박스 × 330원, 미이용이면 0원(v1.5)', () => {
     const lines = [line('SPECIAL1', '1특', 'MARKET_GRADE', 18, 1, 10000)];
     const base = { lines, packingBoxesUsed: 0, extras: [] };
-    const intake = calculate({ ...base, transportApplied: true, transportBoxes: 20 });
-    expect(deductionOf(intake, 'TRANSPORT')).toBe(6600);
-    expect(intake.deductions.find(d => d.type === 'TRANSPORT')?.qty).toBe(20);
-    expect(deductionOf(calculate({ ...base, transportApplied: true }), 'TRANSPORT')).toBe(5940);
-    expect(deductionOf(calculate({ ...base, transportApplied: true, transportBoxes: null }), 'TRANSPORT')).toBe(5940);
-    expect(deductionOf(calculate({ ...base, transportApplied: false, transportBoxes: 20 }), 'TRANSPORT')).toBe(0);
+    const used = calculate({ ...base, transportApplied: true });
+    expect(deductionOf(used, 'TRANSPORT')).toBe(5940);
+    expect(used.deductions.find(d => d.type === 'TRANSPORT')?.qty).toBe(18);
+    expect(deductionOf(calculate({ ...base, transportApplied: false }), 'TRANSPORT')).toBe(0);
   });
 
   it('공판장 평균 시세 23,147.05 → 23,140', () => {

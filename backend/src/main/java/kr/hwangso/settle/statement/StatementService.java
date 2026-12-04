@@ -2,7 +2,6 @@ package kr.hwangso.settle.statement;
 
 import kr.hwangso.settle.master.MasterRepository;
 import kr.hwangso.settle.master.Outlet;
-import kr.hwangso.settle.receipt.RawIntake;
 import kr.hwangso.settle.domain.settlement.OutletGroup;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -33,7 +32,7 @@ public class StatementService {
 
     private record Head(long id, int revision, String status, int memberNo, String memberName, LocalDate receiptDate,
                         LocalDate settleDate, Long issuerId, long totalBoxes, long salesAmount, long deductionTotal,
-                        long payout, long carryOver, RawIntake intake) {}
+                        long payout, long carryOver) {}
 
     /** 정산 한 건의 정산서. issuerOverride 가 있으면 그 명의로(금액은 같다), 없으면 정산에 저장된 명의, 그것도 없으면 기본 명의. */
     public StatementData load(long settlementId, Long issuerOverride) {
@@ -61,15 +60,13 @@ public class StatementService {
     private StatementData build(long id, Long issuerOverride, List<MasterRepository.Issuer> issuers, List<Outlet> activeOutlets) {
         Head h = jdbc.sql("""
                 SELECT s.id, s.revision, s.status, m.member_no, m.name, r.receipt_date, s.settle_date, s.issuer_id,
-                       s.total_boxes, s.sales_amount, s.deduction_total, s.payout, s.carry_over,
-                       s.raw_conti, s.raw_boxes, s.loss_boxes
+                       s.total_boxes, s.sales_amount, s.deduction_total, s.payout, s.carry_over
                   FROM settlement s JOIN member m ON m.id = s.member_id JOIN receipt r ON r.id = s.receipt_id
                  WHERE s.id = :id
                 """).param("id", id)
                 .query((rs, i) -> new Head(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getInt(4), rs.getString(5),
                         rs.getDate(6).toLocalDate(), rs.getDate(7).toLocalDate(), (Long) rs.getObject(8), rs.getLong(9),
-                        rs.getLong(10), rs.getLong(11), rs.getLong(12), rs.getLong(13),
-                        rs.getObject(14) == null ? null : new RawIntake(rs.getInt(14), rs.getLong(15), rs.getLong(16))))
+                        rs.getLong(10), rs.getLong(11), rs.getLong(12), rs.getLong(13)))
                 .optional().orElseThrow(() -> new IllegalArgumentException("정산을 찾을 수 없습니다: " + id));
 
         Long issuerId = issuerOverride != null ? issuerOverride : h.issuerId();
@@ -113,7 +110,7 @@ public class StatementService {
             default -> null;
         };
         return new StatementData(h.id(), h.revision(), h.status(), h.memberNo(), h.memberName(), h.receiptDate(), h.settleDate(),
-                issuerName, rows, h.totalBoxes(), h.salesAmount(), deds, h.deductionTotal(), h.payout(), h.carryOver() > 0, note, h.intake());
+                issuerName, rows, h.totalBoxes(), h.salesAmount(), deds, h.deductionTotal(), h.payout(), h.carryOver() > 0, note);
     }
 
     private static StatementData.OutletRow row(String name, Line l) {

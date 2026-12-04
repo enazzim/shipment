@@ -46,11 +46,6 @@ public final class AnalysisRules {
         return BigDecimal.valueOf(part).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total), 1, RoundingMode.HALF_UP).doubleValue();
     }
 
-    /** R2 비교 기준 박스: 원물 입고 콘티가 입력돼 있으면 원물 환산 박스, 없으면(예전 입고) 선별 출하 박스 */
-    public static long basisBoxes(long rawBoxes, long shippedBoxes) {
-        return rawBoxes > 0 ? rawBoxes : shippedBoxes;
-    }
-
     /** 손실률(%) = (예상 − 실제) ÷ 예상. 예상이 0 이하이면 null. 실제가 더 많으면 음수 */
     public static Double lossPct(long expected, long actual) {
         return pct(expected - actual, expected);

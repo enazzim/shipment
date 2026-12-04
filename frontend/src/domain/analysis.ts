@@ -16,8 +16,6 @@ export interface Markets { from: string; to: string; rows: MarketRow[]; totalBox
 export interface IncuRow {
   memberId: number; memberNo: number; memberName: string; withdrawn: boolean; issuedUnits: number; expectedBoxes: number;
   actualBoxes: number; diff: number; lossPct: number | null; exceeded: boolean;
-  /** 원물 입고 환산 박스 / 선별 출하 환산 박스. actualBoxes 는 비교 기준(원물이 있으면 원물, 없으면 출하) */
-  rawBoxes: number; shippedBoxes: number; basis: 'RAW' | 'SHIPPED';
 }
 export interface IncuCompare {
   from: string; to: string; shipFrom: string; shipTo: string; lagDays: number; tolerance: number;
@@ -98,11 +96,8 @@ export function marketsFrom(facts: AuctionFact[], from: string, to: string): Mar
 
 export interface MemberRef { id: number; memberNo: number; name: string; status: string; sortOrder: number }
 export interface IssueFact { memberId: number; issueDate: string; units: number; expectedPerUnit: number }
-/** boxes = 선별 출하 환산 박스, rawBoxes = 원물 입고 환산 박스(원물 콘티 × 환산, 입력 없으면 0) */
-export interface ReceiptFact { memberId: number; date: string; boxes: number; rawBoxes?: number }
-
-/** R2 비교 기준 박스: 원물 입고가 입력돼 있으면 원물, 없으면 선별 출하(서버 AnalysisRules.basisBoxes) */
-export const basisBoxes = (rawBoxes: number, shippedBoxes: number): number => (rawBoxes > 0 ? rawBoxes : shippedBoxes);
+/** boxes = 선별 환산 박스 */
+export interface ReceiptFact { memberId: number; date: string; boxes: number }
 
 export function incuCompareFrom(members: MemberRef[], issues: IssueFact[], receipts: ReceiptFact[], from: string, to: string, lag: number, tolerance: number): IncuCompare {
   checkPeriod(from, to);
@@ -113,12 +108,10 @@ export function incuCompareFrom(members: MemberRef[], issues: IssueFact[], recei
     const mine = issues.filter(i => i.memberId === m.id && i.issueDate >= from && i.issueDate <= to);
     const units = mine.reduce((s, i) => s + i.units, 0), expected = mine.reduce((s, i) => s + i.units * i.expectedPerUnit, 0);
     const inShip = receipts.filter(r => r.memberId === m.id && r.date >= shipFrom && r.date <= shipTo);
-    const shipped = inShip.reduce((s, r) => s + r.boxes, 0), rawB = inShip.reduce((s, r) => s + (r.rawBoxes ?? 0), 0);
-    const actual = basisBoxes(rawB, shipped);
+    const actual = inShip.reduce((s, r) => s + r.boxes, 0);
     if (units === 0 && actual === 0) continue;
     rows.push({ memberId: m.id, memberNo: m.memberNo, memberName: m.name, withdrawn: m.status === 'WITHDRAWN', issuedUnits: units, expectedBoxes: expected,
-      actualBoxes: actual, diff: actual - expected, lossPct: lossPct(expected, actual), exceeded: exceeded(expected, actual, tol),
-      rawBoxes: rawB, shippedBoxes: shipped, basis: rawB > 0 ? 'RAW' : 'SHIPPED' });
+      actualBoxes: actual, diff: actual - expected, lossPct: lossPct(expected, actual), exceeded: exceeded(expected, actual, tol) });
   }
   const withInc = rows.filter(r => r.expectedBoxes > 0);
   const te = withInc.reduce((s, r) => s + r.expectedBoxes, 0), ta = withInc.reduce((s, r) => s + r.actualBoxes, 0);

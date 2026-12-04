@@ -95,20 +95,19 @@ export function AnalysisPage({ api, suppliesMenu = true }: { api: Api; suppliesM
       {tab === 'incu' && incu && (
         <div className="report">
           <h2>인큐 출고 대비 출하 <small>출고 {incu.from} ~ {incu.to} · 출하 {incu.shipFrom} ~ {incu.shipTo}</small></h2>
-          <p className="hint">시차 {incu.lagDays}일 · 허용 손실률 {Math.round(incu.tolerance * 1000) / 10}%. 예상 박스 = 출고 수량 × 품목 예상 박스(3,000매 = 150, 4,000매 = 200). 실제 = 출하 기간 같은 회원의 <b>원물 입고 박스(원물 콘티 × 2)</b>. 원물이 입력되지 않은 회원은 선별 출하 박스로 비교하며 비교 박스에 * 를 붙입니다.</p>
+          <p className="hint">시차 {incu.lagDays}일 · 허용 손실률 {Math.round(incu.tolerance * 1000) / 10}%. 예상 박스 = 출고 수량 × 품목 예상 박스(3,000매 = 150, 4,000매 = 200). 실제 = 출하 기간 같은 회원의 <b>선별 환산 박스</b>.</p>
           <table className="form" aria-label="인큐 대비 출하">
-            <thead><tr><th>번호</th><th>이름</th><th>인큐 출고</th><th>예상 박스</th><th>원물 입고</th><th>선별 출하</th><th>비교 박스</th><th>차이</th><th>손실률</th><th>판정</th></tr></thead>
+            <thead><tr><th>번호</th><th>이름</th><th>인큐 출고</th><th>예상 박스</th><th>선별 박스</th><th>차이</th><th>손실률</th><th>판정</th></tr></thead>
             <tbody>
               {incu.rows.map(r => (
                 <tr key={r.memberId} className={r.exceeded ? 'warnrow' : undefined}>
                   <td>{r.memberNo}</td><th>{r.memberName}{r.withdrawn ? ' (탈퇴)' : ''}</th><td className="num">{won(r.issuedUnits)}</td><td className="num">{won(r.expectedBoxes)}</td>
-                  <td className="num">{won(r.rawBoxes)}</td><td className="num">{won(r.shippedBoxes)}</td>
-                  <td className="num" title={r.basis === 'RAW' ? '원물 입고 기준' : '선별 출하 기준(원물 미입력)'}>{won(r.actualBoxes)}{r.basis === 'SHIPPED' && r.actualBoxes > 0 ? '*' : ''}</td><td className="num">{r.expectedBoxes ? signed(r.diff) : ''}</td><td className="num">{pctText(r.lossPct)}</td>
+                  <td className="num">{won(r.actualBoxes)}</td><td className="num">{r.expectedBoxes ? signed(r.diff) : ''}</td><td className="num">{pctText(r.lossPct)}</td>
                   <td>{r.exceeded ? <b className="bad">허용률 초과</b> : r.expectedBoxes ? '정상' : '인큐 출고 없음'}</td>
                 </tr>
               ))}
-              {!incu.rows.length && <tr><td colSpan={10} className="empty">이 기간에 인큐 출고도 입고도 없습니다</td></tr>}
-              <tr className="sum"><th colSpan={3}>합계(인큐 출고 회원)</th><td className="num">{won(incu.totalExpected)}</td><td /><td /><td className="num">{won(incu.totalActual)}</td>
+              {!incu.rows.length && <tr><td colSpan={8} className="empty">이 기간에 인큐 출고도 선별도 없습니다</td></tr>}
+              <tr className="sum"><th colSpan={3}>합계(인큐 출고 회원)</th><td className="num">{won(incu.totalExpected)}</td><td className="num">{won(incu.totalActual)}</td>
                 <td className="num">{signed(incu.totalActual - incu.totalExpected)}</td><td className="num">{pctText(incu.totalLossPct)}</td><td>{incu.exceededCount}명 초과</td></tr>
             </tbody>
           </table>

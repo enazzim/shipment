@@ -136,10 +136,6 @@ export const weekLabel = (weekStart: string): string => `${weekStart} (화) ~ ${
 /** 몇 주 앞/뒤의 날짜(그 주의 화요일로 맞춘다). n=-1 이면 지난주 */
 export const shiftWeek = (date: string, n: number): string => addDays(weekStartTuesday(date), 7 * n);
 
-/** 평균 시세에 쓰는 공판 결과의 기간: 입고일부터 N일 뒤까지(양끝 포함). 서버 SettlementService 와 같다. */
-export const averageWindow = (receiptDate: string, days: number): { from: string; to: string } =>
-  ({ from: receiptDate, to: addDays(receiptDate, days) });
-
 /** 이 주 시세가 없는 출고처 이름들 */
 export const missingWeekly = (outlets: { code: string; name: string }[], prices: Record<string, number>): string[] =>
   outlets.filter(o => !(o.code in prices)).map(o => o.name);

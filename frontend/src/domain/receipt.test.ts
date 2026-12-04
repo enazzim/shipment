@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoPacking, cleanMemo, convertedBoxes, DEFAULT_CHECK, findSuspects, firstFlaggedUp, isEmptyRow, lastFlaggedDown, rawCheck, rawWarning, sameOverRequested, sameRaw, validateCheckRules, validateSave,
+  autoPacking, cleanMemo, convertedBoxes, DEFAULT_CHECK, findSuspects, firstFlaggedUp, isEmptyRow, lastFlaggedDown, sameMemo, sameOverRequested, validateCheckRules, validateSave,
   type CheckRules, type OutletInfo, type SaveRowIn,
 } from './receipt';
 
@@ -305,56 +305,23 @@ describe('박스비 박스 수 자동 입력(공판장 출하 박스만)', () =>
   });
 });
 
-describe('원물 입고·선별 대조(서버 RawCheckRules 와 같다)', () => {
-  it('원물 1콘티 = 2박스로 환산: 원물 10콘티(20박스) = 이마트 14 + 쿠팡 2콘티(4박스) + 손실 2 → 차이 0', () => {
-    const c = rawCheck(10, 2, 14 + 4, 2);
-    expect(c).toMatchObject({ status: 'MATCH', rawBoxes: 20, sortedBoxes: 18, lossBoxes: 2, diff: 0 });
-    expect(rawWarning(10, c)).toBeNull();
-  });
-
-  it('선별이 모자라면 차이 +, 많으면 −, 둘 다 경고', () => {
-    const less = rawCheck(10, 2, 18, 0);
-    expect(less).toMatchObject({ status: 'DIFF', diff: 2 });
-    expect(rawWarning(10, less)).toContain('2박스 모자랍니다');
-    const more = rawCheck(10, 2, 22, 0);
-    expect(more.diff).toBe(-2);
-    expect(rawWarning(10, more)).toContain('2박스 많습니다');
-  });
-
-  it('원물만 있으면 선별 대기, 원물이 없으면 대조하지 않는다(둘 다 경고 아님)', () => {
-    expect(rawCheck(10, 2, 0, 0)).toMatchObject({ status: 'WAITING', diff: 20 });
-    expect(rawWarning(10, rawCheck(10, 2, 0, 0))).toBeNull();
-    expect(rawCheck(0, 2, 18, 0)).toMatchObject({ status: 'NO_RAW', diff: 0 });
-    expect(rawCheck(0, 2, 0, 0).status).toBe('EMPTY');
-  });
-
-  it('환산값이 바뀌면 원물 박스도 바뀐다', () => {
-    expect(rawCheck(10, 3, 0, 0).rawBoxes).toBe(30);
-  });
-
-  it('저장 검증: 원물 콘티·손실은 0~최대값, 비고는 200자 이하', () => {
+describe('선별 비고(v1.5: 원물 입고 없음)', () => {
+  it('저장 검증: 비고는 200자 이하', () => {
     const base = { memberId: 1, packingBoxes: 0 };
-    expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, rawConti: -1 }] }, OUTLETS, MEMBERS))).toContain('원물 콘티');
-    expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, rawConti: 5001 }] }, OUTLETS, MEMBERS))).toContain('원물 콘티');
-    expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, lossBoxes: 1.5 }] }, OUTLETS, MEMBERS))).toContain('선별 손실');
     expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, memo: '가'.repeat(201) }] }, OUTLETS, MEMBERS))).toContain('비고');
-    expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, rawConti: 10, lossBoxes: 2, memo: '가'.repeat(200) }] }, OUTLETS, MEMBERS))).toBe('');
+    expect(msg(() => validateSave({ date: D, seq: 1, rows: [{ ...base, memo: '가'.repeat(200) }] }, OUTLETS, MEMBERS))).toBe('');
   });
 
-  it('원물·손실·비고만 있어도 빈 행이 아니다(선별 대기 입고)', () => {
+  it('비고만 있어도 빈 행이 아니다', () => {
     expect(isEmptyRow(row(1, 0))).toBe(true);
-    expect(isEmptyRow({ ...row(1, 0), rawConti: 0, lossBoxes: 0, memo: '  ' })).toBe(true);
-    expect(isEmptyRow({ ...row(1, 0), rawConti: 10 })).toBe(false);
-    expect(isEmptyRow({ ...row(1, 0), lossBoxes: 1 })).toBe(false);
+    expect(isEmptyRow({ ...row(1, 0), memo: '  ' })).toBe(true);
     expect(isEmptyRow({ ...row(1, 0), memo: '잔량 14개' })).toBe(false);
   });
 
-  it('정산된 입고의 원물·손실·비고를 바꾸려는 요청을 알아낸다(값이 없으면 바꾸지 않는 것)', () => {
-    expect(sameRaw(10, 2, '잔량', row(1, 0))).toBe(true);
-    expect(sameRaw(10, 2, '잔량', { ...row(1, 0), rawConti: 10, lossBoxes: 2, memo: ' 잔량 ' })).toBe(true);
-    expect(sameRaw(10, 2, '잔량', { ...row(1, 0), rawConti: 11 })).toBe(false);
-    expect(sameRaw(10, 2, '잔량', { ...row(1, 0), lossBoxes: 3 })).toBe(false);
-    expect(sameRaw(10, 2, '잔량', { ...row(1, 0), memo: '' })).toBe(false);
+  it('입금된 선별의 비고를 바꾸려는 요청을 알아낸다(값이 없으면 바꾸지 않는 것)', () => {
+    expect(sameMemo('잔량', row(1, 0))).toBe(true);
+    expect(sameMemo('잔량', { ...row(1, 0), memo: ' 잔량 ' })).toBe(true);
+    expect(sameMemo('잔량', { ...row(1, 0), memo: '' })).toBe(false);
     expect(cleanMemo('  가 ')).toBe('가');
   });
 });

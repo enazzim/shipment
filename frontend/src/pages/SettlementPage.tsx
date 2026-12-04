@@ -109,13 +109,9 @@ export function SettlementPage({ api, suppliesMenu = true }: { api: Api; supplie
     select(receiptId); setSettleDate(date > today() ? date : today()); setTab('settle');
   };
 
-  // 선별 결과가 없는 입고(선별 대기)는 정산할 수 없으므로 선택 대상이 아니다
+  // 선별 결과(출고처 줄)가 없는 건은 정산할 수 없으므로 선택 대상이 아니다
   const settleable = pending.filter(p => p.lines > 0);
   const toggleAll = (on: boolean) => setChecked(on ? settleable.map(p => p.receiptId) : []);
-  const rawBadge = (p: PendingReceipt): { text: string; cls: string } | null =>
-    p.check === 'WAITING' ? { text: `선별 대기 · 원물 ${p.rawConti}콘티`, cls: 'msg' }
-    : p.check === 'DIFF' ? { text: `원물 차이 ${p.diff > 0 ? '+' : ''}${p.diff}박스`, cls: 'bad' }
-    : p.check === 'NO_RAW' ? { text: '원물 미입력', cls: 'msg' } : null;
 
   return (
     <section className="settle-page">
@@ -131,7 +127,7 @@ export function SettlementPage({ api, suppliesMenu = true }: { api: Api; supplie
 
       <div className="cols settle" hidden={tab !== 'settle'}>
         <div className="no-print">
-          <h2>미정산 입고 <small>{pending.length}건</small></h2>
+          <h2>미정산 선별 <small>{pending.length}건</small></h2>
           {pending.length > 0 && (
             <div className="toolbar">
               <label className="check"><input type="checkbox" aria-label="전체 선택" checked={settleable.length > 0 && checked.length === settleable.length}
@@ -146,11 +142,11 @@ export function SettlementPage({ api, suppliesMenu = true }: { api: Api; supplie
                   onChange={e => setChecked(e.target.checked ? [...checked, p.receiptId] : checked.filter(x => x !== p.receiptId))} />
                 <span className="pick" onClick={() => select(p.receiptId)}>
                   <b>{p.memberNo}. {p.memberName}</b> <span>{p.receiptDate}{p.seq > 1 ? ` (${p.seq}회차)` : ''}</span>
-                  {rawBadge(p) && <small className={rawBadge(p)!.cls} title={p.memo || undefined}> {rawBadge(p)!.text}</small>}
+                  {p.memo && <small className="msg" title={p.memo}> 비고</small>}
                 </span>
               </li>
             ))}
-            {!pending.length && <li className="empty">미정산 입고가 없습니다</li>}
+            {!pending.length && <li className="empty">미정산 선별이 없습니다</li>}
           </ul>
 
           {asking === 'batch' && (

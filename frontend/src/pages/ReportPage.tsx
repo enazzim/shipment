@@ -3,9 +3,9 @@ import { reportXlsxUrl, type Api } from '../api/client';
 import type { Member } from '../domain/types';
 import { addDays, localToday } from '../domain/date';
 import { won } from '../domain/settlement';
-import { MONTH_LABELS, RAW_STATUS_LABEL, type ByOutlet, type Detail, type IntakeReport, type Yearly } from '../domain/report';
+import { MONTH_LABELS, type ByOutlet, type Detail, type Yearly } from '../domain/report';
 
-type Tab = 'detail' | 'yearly' | 'outlet' | 'intake';
+type Tab = 'detail' | 'yearly' | 'outlet';
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
 const cell = (v: number | null | undefined) => (v == null ? '' : won(v));
 const GROUP_LABEL: Record<string, string> = { NH_DIRECT: '농협 직접 정산', DISTRIBUTOR_SETTLED: '유통업체', MARKET_GRADE: '공판장 등급' };
@@ -22,8 +22,6 @@ export function ReportPage({ api }: { api: Api }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [yearly, setYearly] = useState<Yearly | null>(null);
   const [outlets, setOutlets] = useState<ByOutlet | null>(null);
-  const [intake, setIntake] = useState<IntakeReport | null>(null);
-  const [onlyIssues, setOnlyIssues] = useState(false);
   const [error, setError] = useState('');
   const canExport = !api.demo;
 
@@ -35,28 +33,27 @@ export function ReportPage({ api }: { api: Api }) {
     try {
       if (tab === 'detail') { if (memberId === '') { setDetail(null); return; } setDetail(await api.memberDetail(memberId, from, to)); }
       else if (tab === 'yearly') setYearly(await api.yearlySales(year, includeNh));
-      else if (tab === 'intake') setIntake(await api.intakeReport(from, to, onlyIssues));
       else setOutlets(await api.salesByOutlet(from, to));
       setError('');
     } catch (e) {
       setError(msgOf(e));
-      if (tab === 'detail') setDetail(null); else if (tab === 'yearly') setYearly(null); else if (tab === 'intake') setIntake(null); else setOutlets(null);
+      if (tab === 'detail') setDetail(null); else if (tab === 'yearly') setYearly(null); else setOutlets(null);
     }
-  }, [api, tab, memberId, from, to, year, includeNh, onlyIssues]);
+  }, [api, tab, memberId, from, to, year, includeNh]);
   useEffect(() => { void load(); }, [load]);
 
   const xlsx = tab === 'detail' ? (memberId === '' ? null : reportXlsxUrl.detail(memberId, from, to))
     : tab === 'yearly' ? reportXlsxUrl.yearly(year, includeNh)
-    : tab === 'intake' ? reportXlsxUrl.intake(from, to, onlyIssues) : reportXlsxUrl.byOutlet(from, to);
+    : reportXlsxUrl.byOutlet(from, to);
 
   const periodInputs = (
-    <label>입고일 <input type="date" aria-label="조회 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="조회 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>
+    <label>선별일 <input type="date" aria-label="조회 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="조회 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>
   );
 
   return (
     <section className="report-page">
       <div className="subnav no-print" role="tablist">
-        {([['detail', '회원별 판매 상세'], ['yearly', '연간 판매액'], ['outlet', '출고처별 합계'], ['intake', '원물 대조표']] as const).map(([k, label]) => (
+        {([['detail', '회원별 판매 상세'], ['yearly', '연간 판매액'], ['outlet', '출고처별 합계']] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : undefined} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -70,13 +67,10 @@ export function ReportPage({ api }: { api: Api }) {
           <label>연도 <input type="number" aria-label="조회 연도" min={2000} max={2100} value={year} onChange={e => setYear(Number(e.target.value))} style={{ width: '5.5rem' }} /></label>
           <label className="check"><input type="checkbox" checked={includeNh} onChange={e => setIncludeNh(e.target.checked)} /> 박스에 이마트 포함</label>
         </>}
-        {tab === 'intake' && <label className="check"><input type="checkbox" checked={onlyIssues} onChange={e => setOnlyIssues(e.target.checked)} /> 확인이 필요한 건만</label>}
         <button onClick={() => window.print()}>인쇄</button>
         {canExport && xlsx && <a className="btn" href={xlsx} download>엑셀 저장</a>}
       </div>
-      <p className="hint no-print">{tab === 'intake'
-        ? '원물 대조표는 정산 여부와 상관없이 입력된 입고를 모두 보여 줍니다(선별 대기·미정산 포함). 날짜는 입고일 기준입니다.'
-        : '확정된 정산만 집계하며, 날짜는 모두 입고일(출하일) 기준입니다. 재정산한 건은 새 판만, 취소된 정산은 제외됩니다.'}{!canExport && ' (데모 모드에서는 엑셀 저장을 쓸 수 없습니다)'}</p>
+      <p className="hint no-print">{'확정된 정산만 집계하며, 날짜는 모두 선별일 기준입니다. 재정산한 건은 새 판만, 취소된 정산은 제외됩니다.'}{!canExport && ' (데모 모드에서는 엑셀 저장을 쓸 수 없습니다)'}</p>
       {error && <p className="bad" role="alert">{error}</p>}
 
       {tab === 'detail' && detail && (
@@ -132,45 +126,6 @@ export function ReportPage({ api }: { api: Api }) {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {tab === 'intake' && intake && (
-        <div className="report">
-          <h2>원물·선별 대조표 <small>입고일 {intake.from} ~ {intake.to} · 원물 1콘티 = {intake.contiBoxes}박스{intake.onlyIssues ? ' · 확인이 필요한 건만' : ''}</small></h2>
-          <p className="summary" role="status">
-            차이 <b className={intake.diffCount ? 'bad' : undefined}>{intake.diffCount}</b>건 · 선별 대기 <b>{intake.waitingCount}</b>건 · 원물 미입력 <b>{intake.noRawCount}</b>건
-            <span className="msg"> (차이 = 원물 환산 박스 − (선별 환산 박스 + 손실) · 경고용이며 정산 확정은 막지 않습니다)</span>
-          </p>
-          <table className="form intake" aria-label="원물 대조 건별">
-            <thead><tr><th>입고일</th><th>회원</th><th>원물 콘티</th><th>원물 환산 박스</th><th>선별 환산 박스</th><th>손실</th><th>차이</th><th>상태</th><th>정산</th><th>비고</th></tr></thead>
-            <tbody>
-              {intake.rows.map(r => (
-                <tr key={r.receiptId} className={r.status === 'DIFF' ? 'diff' : r.status === 'WAITING' ? 'wait' : undefined}>
-                  <td>{r.date}{r.seq > 1 ? ` (${r.seq}회차)` : ''}</td><th>{r.memberNo}. {r.memberName}</th>
-                  <td className="num">{won(r.rawConti)}</td><td className="num">{won(r.rawBoxes)}</td><td className="num">{won(r.sortedBoxes)}</td><td className="num">{won(r.lossBoxes)}</td>
-                  <td className="num d">{r.status === 'NO_RAW' ? '-' : r.diff > 0 ? `+${won(r.diff)}` : won(r.diff)}</td>
-                  <td>{RAW_STATUS_LABEL[r.status]}</td><td>{r.settled ? '정산' : '미정산'}</td><td className="memo">{r.memo}</td>
-                </tr>
-              ))}
-              {!intake.rows.length && <tr><td colSpan={10} className="empty">{intake.onlyIssues ? '확인이 필요한 입고가 없습니다' : '이 기간에 입력된 입고가 없습니다'}</td></tr>}
-            </tbody>
-          </table>
-          <h3>입고일별 작목반 전체 합계</h3>
-          <table className="form intake" aria-label="원물 대조 일별">
-            <thead><tr><th>입고일</th><th>건수</th><th>원물 콘티</th><th>원물 환산 박스</th><th>선별 환산 박스</th><th>손실</th><th>차이</th><th>차이 건</th><th>선별 대기</th><th>원물 미입력</th></tr></thead>
-            <tbody>
-              {intake.days.map(d => (
-                <tr key={d.date} className={d.diffCount ? 'diff' : undefined}>
-                  <th>{d.date}</th><td className="num">{won(d.receipts)}</td><td className="num">{won(d.rawConti)}</td><td className="num">{won(d.rawBoxes)}</td>
-                  <td className="num">{won(d.sortedBoxes)}</td><td className="num">{won(d.lossBoxes)}</td><td className="num d">{d.diff > 0 ? `+${won(d.diff)}` : won(d.diff)}</td>
-                  <td className="num">{won(d.diffCount)}</td><td className="num">{won(d.waitingCount)}</td><td className="num">{won(d.noRawCount)}</td>
-                </tr>
-              ))}
-              {!intake.days.length && <tr><td colSpan={10} className="empty">이 기간에 입력된 입고가 없습니다</td></tr>}
-            </tbody>
-          </table>
-          <p className="hint">일별 차이는 원물과 선별을 대조할 수 있는 건(일치·차이)만 더합니다. 선별 대기와 원물 미입력 건은 건수로만 표시합니다.</p>
         </div>
       )}
 

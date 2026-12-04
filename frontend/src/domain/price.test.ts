@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  amountDiffers, averageWindow, emptyLine, firstLineError, isBlankLine, missingWeekly, normalizeAuction, resolveAmount,
+  amountDiffers, emptyLine, firstLineError, isBlankLine, missingWeekly, normalizeAuction, resolveAmount,
   resolveUnitPrice, shiftWeek, totalsByCode, validateLine, validateWeeklyPrice, weekLabel, type LineDraft,
 } from './price';
 import { averagePrice } from './settlement';
@@ -127,11 +127,5 @@ describe('주간 시세', () => {
     expect(missingWeekly(outlets, { EMART: 19000, CP2: 13500 })).toEqual(['쿠팡1']);
     expect(missingWeekly(outlets, {})).toEqual(['이마트', '쿠팡1', '쿠팡2']);
     expect(missingWeekly(outlets, { EMART: 1, CP1: 1, CP2: 1 })).toEqual([]);
-  });
-
-  it('평균 시세 기간은 입고일 ~ 입고일 + N일(양끝 포함) — 정산과 같다', () => {
-    expect(averageWindow('2026-11-24', 7)).toEqual({ from: '2026-11-24', to: '2026-12-01' });
-    expect(averageWindow('2026-11-24', 1)).toEqual({ from: '2026-11-24', to: '2026-11-25' });
-    expect(averageWindow('2026-12-28', 7)).toEqual({ from: '2026-12-28', to: '2027-01-04' });
   });
 });

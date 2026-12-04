@@ -3,7 +3,6 @@ package kr.hwangso.settle.report;
 import kr.hwangso.settle.member.Member;
 import kr.hwangso.settle.master.MasterRepository;
 import kr.hwangso.settle.member.MemberRepository;
-import kr.hwangso.settle.receipt.RawCheckRules;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -25,33 +24,6 @@ public class ReportService {
         this.jdbc = jdbc;
         this.members = members;
         this.master = master;
-    }
-
-    // ───── 원물 대조표(일자·회원별) ─────
-
-    /**
-     * 입고일 기준 원물 ↔ 선별 대조. 다른 조회와 달리 정산 여부와 상관없이 입력된 입고를 모두 본다(선별 대기·미정산 포함).
-     * 정산이 확정된 건은 확정 시점의 원물 환산 박스를 쓰고, 그 밖의 건은 현재 환산값(raw.conti.boxes)으로 계산한다.
-     * onlyIssues 가 true 면 확인이 필요한 건(차이·선별 대기·원물 미입력)만 보여 준다. 입고일별 합계는 그날 전체 기준이다.
-     */
-    public IntakeReportRules.Report intake(LocalDate from, LocalDate to, boolean onlyIssues) {
-        ReportRules.checkPeriod(from, to);
-        int contiBoxes = RawCheckRules.contiBoxes(master.setting("raw.conti.boxes", String.valueOf(RawCheckRules.DEFAULT_CONTI_BOXES)));
-        List<IntakeReportRules.Input> inputs = jdbc.sql("""
-                SELECT r.id, r.receipt_date, r.seq, m.id, m.member_no, m.name, r.raw_conti,
-                       (SELECT s.raw_boxes FROM settlement s WHERE s.receipt_id = r.id AND s.status = 'CONFIRMED' ORDER BY s.id DESC LIMIT 1),
-                       (SELECT COALESCE(SUM(rl.input_qty * o.boxes_per_unit), 0)
-                          FROM receipt_line rl JOIN outlet_grade o ON o.id = rl.outlet_grade_id WHERE rl.receipt_id = r.id),
-                       r.loss_boxes, r.status, r.memo
-                  FROM receipt r JOIN member m ON m.id = r.member_id
-                 WHERE r.receipt_date BETWEEN :f AND :t
-                 ORDER BY r.receipt_date, r.seq, m.sort_order, m.member_no
-                """).param("f", from).param("t", to)
-                .query((rs, i) -> new IntakeReportRules.Input(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getInt(3), rs.getLong(4),
-                        rs.getInt(5), rs.getString(6), rs.getInt(7), (Long) rs.getObject(8), rs.getLong(9), rs.getInt(10),
-                        "SETTLED".equals(rs.getString(11)), rs.getString(12)))
-                .list();
-        return IntakeReportRules.build(from, to, onlyIssues, contiBoxes, inputs);
     }
 
     // ───── 회원별 판매 상세 ─────
