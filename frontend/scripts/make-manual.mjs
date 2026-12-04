@@ -78,7 +78,7 @@ section(FLOW);
 // v1.5 로 화면이 바뀐 곳(선별 입력·시세·정산·소모품·조회·분석·장부·기준정보)의 그림은 옛 모양이라 새로 찍기 전까지 뺀다.
 // 새 그림을 docs/manual-img 에 같은 이름으로 넣고 아래 목록에서 이름을 옮기면 다시 들어간다.
 const imgOf = { member: 'member', admin: 'admin' };
-const STALE = ['receipt', 'price', 'settle', 'incu', 'report', 'analysis', 'ledger', 'master'];
+const STALE = ['receipt', 'price', 'settle', 'incu', 'report', 'analysis', 'ledger', 'master', 'member'];
 for (const t of TOPICS) {
   children.push(new Paragraph({ children: [new PageBreak()] }));
   section(t, imgOf[t.key]);
