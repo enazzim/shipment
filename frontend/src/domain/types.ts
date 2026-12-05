@@ -1,3 +1,4 @@
+import type { IncuOpen } from './incuDeduction';
 export type OutletGroup = 'NH_DIRECT' | 'DISTRIBUTOR_SETTLED' | 'MARKET_GRADE';
 
 export interface Outlet {
@@ -243,6 +244,8 @@ export interface PreviousSettlement {
   paidSoFar: number;
   canResettle: boolean;
   blockedReason: string | null;
+  /** 이전 판이 공제한 인큐 금액(재정산 화면의 기본값) */
+  incuAmount?: number;
 }
 
 /** 선별일별 출고처 수량(정산서의 선별일별 박스 내역) */
@@ -263,6 +266,8 @@ export interface Preview {
   days?: SortDay[];
   /** 회비 공제를 켜지 않아도 보여 주는 미차감 회비(개월·금액) */
   unpaidFeeMonths?: number; unpaidFeeAmount?: number;
+  /** 인큐 미공제 잔액과 그 내역(먼저 가져간 순서). 인큐 공제를 입력하지 않아도 보여 준다 */
+  incuBalance?: number; incuOpen?: IncuOpen[];
 }
 
 /** NORMAL 처음 이체 / EXTRA 재정산 차액 이체 / CARRY 입금액 0 이하(이월) / OVERPAID 과지급(다음 정산에서 차감) / SAME 이미 보낸 금액과 같음 */
@@ -286,16 +291,16 @@ export interface TransferRow {
   kind: TransferKind; missingAccount: boolean; needsResettle: boolean;
 }
 
-/** 회원별 정산 옵션(회비·인큐 공제 여부, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값 */
+/** 회원별 정산 옵션(회비 공제 여부, 인큐 공제 금액, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값(인큐는 0원) */
 export interface MemberOption {
-  memberId: number; chargeFee?: boolean | null; includeIncu?: boolean | null;
+  memberId: number; chargeFee?: boolean | null; incuAmount?: number | null;
   manualDeductions?: ExtraDeduction[]; commissionExcludedCodes?: string[]; reason?: string | null;
 }
 
 /** 일괄 정산 요청: 이번에 정산할 선별 건 전체. 공판 결과 기간을 비우면 첫 선별일 ~ 정산일 */
 export interface BatchRequest {
   receiptIds: number[]; settleDate?: string; auctionFrom?: string; auctionTo?: string;
-  priceOverrides?: Record<string, number>; chargeFee: boolean; includeIncu: boolean; issuerId?: number | null;
+  priceOverrides?: Record<string, number>; chargeFee: boolean; issuerId?: number | null;
   memberOptions?: MemberOption[];
 }
 

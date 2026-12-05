@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkAuctionPeriod, cleanReason, checkExclusions, checkManual, checkOverrides, checkSettleDate, emptyOpt, groupPendingByDate, manualDeductionsOf,
-  paidSoFar, reconcile, reconcileWarning, resettleImpact, selectedReceiptIds, toMemberOption, transferInfo, transferLabel,
+  paidSoFar, reconcile, reconcileWarning, resettleImpact, selectedReceiptIds, toMemberOption, transferInfo, transferLabel, incuAmountOf,
 } from './settlementFlow';
 import type { ExtraDeduction, PendingReceipt, PreviousSettlement } from './types';
 
@@ -132,7 +132,11 @@ describe('일괄 정산(v1.5)', () => {
     expect(toMemberOption(1, undefined)).toBeNull();
     expect(toMemberOption(1, emptyOpt())).toBeNull();
     expect(toMemberOption(1, { ...emptyOpt(), manual: [{ memo: '', amount: '' }] })).toBeNull();
-    expect(toMemberOption(2, { ...emptyOpt(), chargeFee: false })).toMatchObject({ memberId: 2, chargeFee: false, includeIncu: null });
+    expect(toMemberOption(2, { ...emptyOpt(), chargeFee: false })).toMatchObject({ memberId: 2, chargeFee: false, incuAmount: null });
+    expect(toMemberOption(4, { ...emptyOpt(), incuAmount: '500000' })).toMatchObject({ memberId: 4, incuAmount: 500000 });
+    expect(toMemberOption(4, { ...emptyOpt(), incuAmount: '' })).toBeNull();
+    expect(toMemberOption(4, { ...emptyOpt(), incuAmount: '0' })).toBeNull();
+    expect(incuAmountOf(' 1,320,000원 ')).toBe(1320000);
     expect(toMemberOption(3, { ...emptyOpt(), manual: [{ memo: 'a', amount: '10' }, { memo: 'b', amount: '20' }], reason: ' 사유 ' }))
       .toMatchObject({ memberId: 3, reason: '사유', manualDeductions: [{ memo: 'a', amount: 10 }, { memo: 'b', amount: 20 }] });
   });

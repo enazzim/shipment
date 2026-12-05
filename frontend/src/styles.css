@@ -344,3 +344,8 @@ table.rawtable td.st { text-align: left; white-space: nowrap; }
 /* 회원 엑셀 일괄 등록 미리보기: 번호·이름·날짜는 한 줄로, 확인 문구만 줄바꿈 */
 .member-import table.list th, .member-import table.list td:not(:last-child) { white-space: nowrap; }
 .member-import table.list td:last-child { min-width: 22rem; }
+
+/* 인큐 공제 금액(v1.7): 정산 표의 입력칸과 회원별 공제 내역 */
+table.form input.over { border-color: var(--warn); background: #fef2f2; }
+.incu-adjust { margin: .4rem 0; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: #fcfcfd; }
+.incu-adjust table.form td.left { text-align: left; }

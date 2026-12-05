@@ -8,7 +8,7 @@ const lines = [{ code: 'A_SPECIAL', name: 'A특', group: 'MARKET_GRADE' }] as un
 const render = (excluded: string[], manual = [{ memo: '파레트', amount: '1000' }]) =>
   renderToStaticMarkup(
     <MemberAdjust lines={lines} opt={{ ...emptyOpt(), excluded, manual, reason: excluded.length ? '정정' : '' }} onChange={() => undefined}
-      defaultFee={false} defaultIncu={false} suppliesMenu={false} />);
+      defaultFee={false} suppliesMenu={false} />);
 
 describe('MemberAdjust 화면', () => {
   it('수수료 예외는 평소에 접혀 있고 버튼만 보인다', () => {

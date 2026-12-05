@@ -163,7 +163,9 @@ export const selectedReceiptIds = (days: PendingDay[], excludedDates: string[]):
 
 /** 회원별 정산 옵션(화면 입력 상태) */
 export interface MemberOpt {
-  chargeFee?: boolean; includeIncu?: boolean;
+  chargeFee?: boolean;
+  /** 이번 정산에서 공제할 인큐 금액(입력 칸 글자). 비우면 공제하지 않는다 */
+  incuAmount?: string;
   manual: { memo: string; amount: string }[];
   excluded: string[]; reason: string;
 }
@@ -174,13 +176,17 @@ export const emptyOpt = (): MemberOpt => ({ manual: [], excluded: [], reason: ''
 export const manualDeductionsOf = (rows: MemberOpt['manual']): ExtraDeduction[] =>
   rows.filter(r => r.memo.trim() && Number(r.amount) > 0).map(r => ({ type: 'MANUAL' as const, memo: r.memo.trim(), amount: Number(r.amount) }));
 
+/** 인큐 입력 칸 글자 → 금액(비었거나 숫자가 아니면 0) */
+export const incuAmountOf = (text: string | undefined): number => { const n = Number((text ?? '').replace(/[^0-9]/g, '')); return Number.isFinite(n) ? n : 0; };
+
 /** 기본값과 다른 회원만 서버에 보낸다. 바꾼 것이 없으면 null */
 export function toMemberOption(memberId: number, o: MemberOpt | undefined): MemberOption | null {
   if (!o) return null;
   const manual = manualDeductionsOf(o.manual);
-  if (o.chargeFee === undefined && o.includeIncu === undefined && manual.length === 0 && o.excluded.length === 0) return null;
+  const incu = incuAmountOf(o.incuAmount);
+  if (o.chargeFee === undefined && !incu && manual.length === 0 && o.excluded.length === 0) return null;
   return {
-    memberId, chargeFee: o.chargeFee ?? null, includeIncu: o.includeIncu ?? null,
+    memberId, chargeFee: o.chargeFee ?? null, incuAmount: incu || null,
     manualDeductions: manual, commissionExcludedCodes: o.excluded, reason: o.reason.trim() || null,
   };
 }

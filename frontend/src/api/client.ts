@@ -24,7 +24,7 @@ import { DEFAULT_CHECK, cleanMemo, isEmptyRow, sameMemo, sameOverRequested, vali
 import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validateOutletDraft } from '../domain/master';
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
-import { computeIncuDeduction, piecesOfBoxes, type IncuDeductionResult } from '../domain/incuDeduction';
+import { allocateIncu, checkIncuAmount, describeIncu, incuBalance } from '../domain/incuDeduction';
 import { draftFrom, movedOrder, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
 import { addDays, localToday, weekStartTuesday } from '../domain/date';
 
@@ -45,7 +45,8 @@ export interface PreviewRequest {
   auctionTo?: string;
   priceOverrides?: Record<string, number>;
   chargeFee: boolean;
-  includeIncu: boolean;
+  /** 이번에 공제할 인큐 금액(반장님이 입력, 비우면 0). 자동으로 공제하지 않는다 */
+  incuAmount?: number | null;
   commissionExcludedCodes?: string[];
   manualDeductions?: ExtraDeduction[];
   issuerId?: number;
@@ -564,6 +565,8 @@ export function demoApi(): Api {
     status: 'CONFIRMED' | 'SUPERSEDED' | 'CANCELLED'; payout: number; paidBefore: number; reason: string | null;
     sent: boolean; transferred: boolean; prevFeeMonth: string | null; issuerId: number | null; doc: StatementDoc;
     batchId: number | null; periodFrom: string; periodTo: string; needsResettle: boolean;
+    /** 이 정산이 공제한 인큐 금액(재정산 화면의 기본값) */
+    incuAmount: number;
   };
   type DCarry = { id: number; memberId: number; amount: number; fromId: number; appliedId: number | null };
   const settlements: DSettle[] = [];
@@ -582,10 +585,6 @@ export function demoApi(): Api {
     const m = MEMBERS.find(x => x.id === s.memberId);
     if (m) m.lastFeeMonth = s.prevFeeMonth;
   };
-
-  /** 인큐 공제 계획: 정산 줄의 환산 박스 × 20 = 낸 애호박 개수 */
-  const incuPlan = (memberId: number, ls: { inputQty: number; boxesPerUnit: number }[], revertId?: number): IncuDeductionResult =>
-    computeIncuDeduction(piecesOfBoxes(ls.reduce((t, l) => t + l.inputQty * l.boxesPerUnit, 0)), incu.remains(memberId, revertId));
 
   /** 서버 SettlementService.build 와 같은 계산(한 회원의 여러 선별 건). revert 가 있으면 그 정산의 효과를 되돌린 상태로 계산한다(재정산 미리보기). */
   const computePreview = (req: PreviewRequest, revert?: DSettle): Preview => {
@@ -654,13 +653,14 @@ export function demoApi(): Api {
       .filter(c => c.memberId === m.id && (c.appliedId === null ? !(revert && c.fromId === revert.id) : revert != null && c.appliedId === revert.id))
       .reduce((s, c) => s + c.amount, 0);
     if (carryAmount > 0) extras.push({ type: 'CARRY_OVER', memo: '전회 마이너스 이월', amount: carryAmount });
-    if (req.includeIncu) {
-      // 낸 애호박 개수(환산 박스 × 20) = 쓴 인큐 장수. 장당 단가로, 가져간 잔량까지만 공제한다(서버와 같다)
-      const inc = incuPlan(m.id, lines, revert?.id);
-      if (inc.sheets > 0) extras.push({ type: 'INCU', memo: `인큐 ${inc.sheets.toLocaleString('ko-KR')}장(애호박 ${inc.pieces.toLocaleString('ko-KR')}개)`, amount: inc.amount });
-      if (inc.sheets > 0 && inc.uncovered > 0) {
-        notices.push(`인큐 잔량이 모자라 애호박 ${inc.pieces.toLocaleString('ko-KR')}개 중 ${inc.sheets.toLocaleString('ko-KR')}개분(${inc.sheets.toLocaleString('ko-KR')}장)만 공제했습니다. 가져간 인큐보다 많이 출하했는지 확인해 주세요.`);
-      }
+    // 인큐: 자동으로 공제하지 않는다. 반장님이 입력한 금액만큼, 먼저 가져간 출고분부터 미공제 금액 한도에서 공제한다(서버와 같다)
+    const incuOpen = incu.opens(m.id, revert?.id);
+    const incuBal = incuBalance(incuOpen);
+    const incuAmt = checkIncuAmount(req.incuAmount);
+    if (incuAmt > 0) {
+      const inc = allocateIncu(incuAmt, incuOpen);
+      extras.push({ type: 'INCU', memo: describeIncu(inc.allocs, incuOpen), amount: incuAmt });
+      if (inc.excess > 0) notices.push(`인큐 미공제 잔액(${incuBal.toLocaleString('ko-KR')}원)보다 ${inc.excess.toLocaleString('ko-KR')}원 많이 공제합니다. 입력한 금액을 확인해 주세요.`);
     }
     extras.push(...manual);
     const result = calculate({ lines, packingBoxesUsed: rs.reduce((t, r) => t + r.packing, 0), transportApplied: m.transportApplied, extras });
@@ -670,12 +670,12 @@ export function demoApi(): Api {
     const later = prevConfirmed ? laterConfirmed(prevConfirmed) : undefined;
     return { receiptIds: ids, memberId: m.id, memberName: m.name, memberNo: m.memberNo, periodFrom, periodTo,
       settleDate, auctionFrom, auctionTo, appliedPrices, priceSource, result, rates: DEFAULT_RATES, warnings, notices,
-      unpaidFeeMonths: feeMonths, unpaidFeeAmount: feeMonths * 30000,
+      unpaidFeeMonths: feeMonths, unpaidFeeAmount: feeMonths * 30000, incuBalance: incuBal, incuOpen,
       days: [...dayMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, qty]) => ({ date, qty })),
       previous: prevConfirmed ? {
         settlementId: prevConfirmed.id, revision: prevConfirmed.revision, payout: prevConfirmed.payout, paidBefore: prevConfirmed.paidBefore,
         transferred: prevConfirmed.transferred, paidSoFar: paidSoFar(prevConfirmed.transferred, prevConfirmed.payout, prevConfirmed.paidBefore),
-        canResettle: !later, blockedReason: later ? blockedText(later.id) : null,
+        canResettle: !later, blockedReason: later ? blockedText(later.id) : null, incuAmount: prevConfirmed.incuAmount,
       } : null };
   };
 
@@ -715,9 +715,13 @@ export function demoApi(): Api {
       id: settleSeq++, receiptIds: ids, memberId: m.id, settleDate: p.settleDate, revision: (latest?.revision ?? 0) + 1, status: 'CONFIRMED',
       payout: p.result.payout, paidBefore, reason, sent: false, transferred: false, prevFeeMonth, issuerId: req.issuerId ?? null,
       doc: docFromPreview(p, OUTLETS, issuerNameOf(req.issuerId ?? null)), batchId: batch, periodFrom: p.periodFrom, periodTo: p.periodTo, needsResettle: false,
+      incuAmount: p.result.deductions.filter(d => d.type === 'INCU').reduce((t, d) => t + d.amount, 0),
     };
     settlements.push(s);
-    if (req.includeIncu) incu.addDeductions(s.id, incuPlan(m.id, p.result.lines).allocs);   // 이번 정산이 공제한 인큐 장수
+    {   // 이번 정산이 공제한 인큐 금액을 출고분별로 기록(되돌린 뒤의 미공제 출고분 기준)
+      const amt = checkIncuAmount(req.incuAmount);
+      if (amt > 0) incu.addDeductions(s.id, allocateIncu(amt, incu.opens(m.id)).allocs);
+    }
     carries.filter(c => c.memberId === m.id && c.appliedId === null).forEach(c => { c.appliedId = s.id; });   // 이번 정산이 차감
     if (p.result.carryOverToNext > 0) carries.push({ id: carrySeq++, memberId: m.id, amount: p.result.carryOverToNext, fromId: s.id, appliedId: null });
     const overpaid = transferInfo(s.payout, paidBefore).overpaid;   // 과지급은 다음 정산에서 자동 차감
@@ -750,7 +754,7 @@ export function demoApi(): Api {
         const o = req.memberOptions?.find(x => x.memberId === memberId);
         return { memberId, req: {
           receiptIds: rids, settleDate: req.settleDate, auctionFrom: req.auctionFrom, auctionTo: req.auctionTo, priceOverrides: req.priceOverrides,
-          chargeFee: o?.chargeFee ?? req.chargeFee, includeIncu: o?.includeIncu ?? req.includeIncu,
+          chargeFee: o?.chargeFee ?? req.chargeFee, incuAmount: o?.incuAmount ?? null,
           commissionExcludedCodes: o?.commissionExcludedCodes ?? [], manualDeductions: o?.manualDeductions ?? [],
           issuerId: req.issuerId ?? undefined, reason: o?.reason ?? undefined,
         } };

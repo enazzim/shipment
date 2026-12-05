@@ -157,14 +157,13 @@ public class MemberService {
     public WithdrawCheck withdrawCheck(long memberId, LocalDate at) {
         Member member = repo.findById(memberId)
                 .orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
-        // 인큐 미수 = 아직 공제하지 않은 인큐 잔량(장) × 장당 단가(출고 때의 박스 단가 ÷ 매수), 원 미만 버림
+        // 인큐 미수 = 출고 금액 − 지금까지 정산에서 공제한 금액(직접 납부 표시한 출고분은 제외)
         long incu = jdbc.sql("""
-                SELECT COALESCE(FLOOR(SUM(t.rem * t.unit_price / t.spb)), 0)
-                  FROM (SELECT x.unit_price, i.sheets_per_box AS spb,
-                               CASE WHEN x.settlement_id IS NOT NULL THEN 0
-                                    ELSE x.boxes * i.sheets_per_box - COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d
+                SELECT COALESCE(SUM(t.rem), 0)
+                  FROM (SELECT CASE WHEN x.settlement_id IS NOT NULL THEN 0
+                                    ELSE x.amount - COALESCE((SELECT SUM(d.amount) FROM incu_deduction d
                                           JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END AS rem
-                          FROM material_issue x JOIN material_item i ON i.id = x.item_id
+                          FROM material_issue x
                          WHERE x.member_id = :m AND x.paid_direct = FALSE) t
                  WHERE t.rem > 0
                 """).param("m", memberId).query(Long.class).single();

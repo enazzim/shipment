@@ -19,7 +19,7 @@ describe('일괄 정산 시연 모드(서버와 같은 시나리오)', () => {
     const pending = (await api.pending()).filter(p => p.receiptDate >= '2026-12-02');
     return { api, save, ids: pending.map(p => p.receiptId), pending };
   };
-  const REQ = (ids: number[]) => ({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, includeIncu: false });
+  const REQ = (ids: number[]) => ({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false });
 
   it('미리보기: 평균 시세 24,000원, 선별 100 vs 판매 80 경고, 이마트는 주간 시세별로 줄 분리, 입금액이 서버와 같다', async () => {
     const { api, ids } = await setup();
@@ -49,7 +49,7 @@ describe('일괄 정산 시연 모드(서버와 같은 시나리오)', () => {
     await expect(api.setTransferred(kimId, true)).rejects.toThrow('재정산한 뒤');
 
     const kimIds = (await api.settlements('2026-12-01', '2026-12-31')).find(s => s.id === kimId)!.receiptIds;
-    const { settlementId } = await api.confirm({ receiptIds: kimIds, settleDate: '2026-12-10', chargeFee: false, includeIncu: false, reason: 'fix qty' });
+    const { settlementId } = await api.confirm({ receiptIds: kimIds, settleDate: '2026-12-10', chargeFee: false, reason: 'fix qty' });
     await api.setTransferred(settlementId, true);
     await expect(save('2026-12-03', [{ memberId: 1, qty: { A_SPECIAL: 25 } }])).rejects.toThrow('입금 처리까지 끝나');
   });
@@ -85,38 +85,63 @@ describe('일괄 정산 시연 모드(서버와 같은 시나리오)', () => {
 });
 
 describe('인큐 공제 시연 모드(애호박 개수 × 장당 단가)', () => {
-  it('낸 애호박 개수만큼 장당 단가로 공제하고, 확정하면 미수가 줄고 취소하면 돌아온다', async () => {
+  it('인큐는 자동으로 공제하지 않고, 입력한 금액만큼만 먼저 가져간 출고분부터 공제한다(확정하면 미수가 줄고 취소하면 돌아온다)', async () => {
     const api = demoApi();
     await api.saveWeekly('2026-12-02', { EMART: 19000 });
     await api.addAuctions([{ saleDate: '2026-12-03', marketId: 1, outletCode: 'A_SPECIAL', boxes: 20, unitPrice: 23000, amount: 460000 }]);
-    // 회원 2: 청우 3타공(4,000매) 1박스를 매입 단가(박스당) 160,000원에 가져감 → 장당 40원
+    // 회원 2: 청우 3타공(4,000매) 1박스를 매입 단가(박스당) 160,000원에 가져감
     await api.incuAddPrice({ itemId: 3, purchasePrice: 160000, effectiveFrom: '2026-11-01' });
     await api.incuAddPurchase({ itemId: 3, inDate: '2026-11-05', qty: 5, unitPrice: null, memo: '' });
     await api.incuAddIssue({ itemId: 3, memberId: 2, issueDate: '2026-11-10', qty: 1, paidDirect: false });
     await api.saveGrid('2026-12-02', 1, [
       { memberId: 1, packingBoxes: 0, qty: { EMART: 5 } },                       // 회원 1: 인큐 안 가져감
-      { memberId: 2, packingBoxes: 0, qty: { EMART: 5, A_SPECIAL: 20 } },       // 회원 2: 환산 25박스 = 애호박 500개
+      { memberId: 2, packingBoxes: 0, qty: { EMART: 5, A_SPECIAL: 20 } },       // 회원 2: 인큐 160,000원 미공제
     ]);
     const ids = (await api.pending()).filter(p => p.receiptDate === '2026-12-02').map(p => p.receiptId);
-    const req = { receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, includeIncu: true };
+    const req = { receiptIds: ids, settleDate: '2026-12-10', chargeFee: false };
+    const incuOf = (p: { members: { memberId: number; result: { deductions: { type: string; amount: number; memo: string | null }[] } }[] }, id: number) =>
+      p.members.find(m => m.memberId === id)!.result.deductions.find(d => d.type === 'INCU');
 
-    const p = await api.previewBatch(req);
-    const park = p.members.find(m => m.memberId === 2)!;
-    const inc = park.result.deductions.find(d => d.type === 'INCU')!;
-    expect(inc.amount).toBe(20_000);                  // 500장 × 160,000 ÷ 4,000
-    expect(inc.memo).toContain('500장');
-    expect(p.members.find(m => m.memberId === 1)!.result.deductions.some(d => d.type === 'INCU')).toBe(false);
-    expect((await api.previewBatch({ ...req, includeIncu: false })).members.find(m => m.memberId === 2)!.result.deductions.some(d => d.type === 'INCU')).toBe(false);
+    // 입력하지 않으면 공제하지 않는다. 대신 미공제 잔액과 내역을 보여 준다
+    const none = await api.previewBatch(req);
+    expect(incuOf(none, 2)).toBeUndefined();
+    const park = none.members.find(m => m.memberId === 2)!;
+    expect(park.incuBalance).toBe(160_000);
+    expect(park.incuOpen).toMatchObject([{ issueDate: '2026-11-10', boxes: 1, amount: 160_000, remaining: 160_000 }]);
+    expect(none.members.find(m => m.memberId === 1)!.incuBalance).toBe(0);
 
-    const before = (await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount;
-    expect(before).toBe(160_000);
-    const c = await api.confirmBatch(req);
-    expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(140_000);   // 남은 3,500장 × 40
+    // 일부만 공제
+    const withAmount = { ...req, memberOptions: [{ memberId: 2, incuAmount: 50_000 }] };
+    const part = await api.previewBatch(withAmount);
+    expect(incuOf(part, 2)).toMatchObject({ amount: 50_000, memo: '청우 인큐 3타공 1박스(11/10)' });
+    expect(incuOf(part, 1)).toBeUndefined();
+    // 잔액보다 많이 입력하면 경고(막지는 않는다)
+    const over = await api.previewBatch({ ...req, memberOptions: [{ memberId: 2, incuAmount: 200_000 }] });
+    expect(over.members.find(m => m.memberId === 2)!.notices?.join(' ')).toContain('40,000원 많이 공제');
+
+    expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(160_000);
+    const c = await api.confirmBatch(withAmount);
+    expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(110_000);   // 160,000 − 50,000
     const issue = (await api.incuIssues(2)).find(i => i.qty === 1)!;
-    expect([issue.deductedSheets, issue.totalSheets]).toEqual([500, 4000]);
+    expect([issue.deductedAmount, issue.amount]).toEqual([50_000, 160_000]);
     await expect(api.incuDeleteIssue(issue.id)).rejects.toThrow('정산');
     await api.cancelBatch(c.batchId, 'test');
     expect((await api.incuOverview()).receivables.find(r => r.memberId === 2)!.amount).toBe(160_000);
+  });
+
+  it('재정산은 이전 판이 공제한 인큐 금액을 알려 주고, 되돌린 잔액으로 미리본다', async () => {
+    const api = demoApi();
+    await api.saveWeekly('2026-12-02', { EMART: 19000 });
+    await api.incuAddPrice({ itemId: 3, purchasePrice: 160000, effectiveFrom: '2026-11-01' });
+    await api.incuAddPurchase({ itemId: 3, inDate: '2026-11-05', qty: 5, unitPrice: null, memo: '' });
+    await api.incuAddIssue({ itemId: 3, memberId: 2, issueDate: '2026-11-10', qty: 1, paidDirect: false });
+    await api.saveGrid('2026-12-02', 1, [{ memberId: 2, packingBoxes: 0, qty: { EMART: 5 } }]);
+    const ids = (await api.pending()).filter(p => p.receiptDate === '2026-12-02').map(p => p.receiptId);
+    await api.confirmBatch({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, memberOptions: [{ memberId: 2, incuAmount: 100_000 }] });
+    const re = await api.preview({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, incuAmount: 100_000 });
+    expect(re.previous?.incuAmount).toBe(100_000);
+    expect(re.incuBalance).toBe(160_000);                                        // 이전 판의 공제를 되돌린 잔액
+    expect(re.result.deductions.find(d => d.type === 'INCU')?.amount).toBe(100_000);
   });
 });
 
@@ -134,7 +159,7 @@ describe('회원별 작기 요약·정산서(시연 모드)', () => {
     await save('2026-12-03', [{ memberId: 1, qty: { A_SPECIAL: 20 } }]);
     await save('2026-12-09', [{ memberId: 1, qty: { EMART: 10, A_SPECIAL: 20 } }]);
     const ids = (await api.pending()).filter(p => p.receiptDate >= '2026-12-02').map(p => p.receiptId);
-    await api.confirmBatch({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false, includeIncu: false,
+    await api.confirmBatch({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false,
       memberOptions: [{ memberId: 2, manualDeductions: [{ type: 'MANUAL', memo: '파레트', amount: 5000 }, { type: 'MANUAL', memo: '분실', amount: 3000 }] }] });
 
     const s = await api.season('2026-12-01', '2026-12-31');

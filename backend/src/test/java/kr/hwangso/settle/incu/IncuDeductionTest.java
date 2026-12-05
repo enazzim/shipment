@@ -3,65 +3,85 @@ package kr.hwangso.settle.incu;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class IncuDeductionTest {
 
-    // 3,000매 1박스 = 130,000원 → 장당 43.33…원
-    private static IncuDeduction.Remain box3000(long id, long sheets) { return new IncuDeduction.Remain(id, sheets, 130_000, 3_000); }
-
-    @Test
-    @DisplayName("낸 애호박 개수만큼 장당 단가로 공제, 합계에서 원 미만 버림")
-    void perPiece() {
-        // 환산 박스 50 → 애호박 1,000개 → 1,000 × 130,000 ÷ 3,000 = 43,333.33 → 43,333원
-        var r = IncuDeduction.compute(IncuDeduction.pieces(50), List.of(box3000(1, 3_000)));
-        assertEquals(1_000, r.pieces());
-        assertEquals(1_000, r.sheets());
-        assertEquals(43_333, r.amount());
-        assertEquals(0, r.uncovered());
+    private static IncuDeduction.Open open(long id, String item, int boxes, long amount, long remaining, int month, int day) {
+        return new IncuDeduction.Open(id, LocalDate.of(2026, month, day), item, boxes, amount, remaining);
     }
 
     @Test
-    @DisplayName("장당 단가를 먼저 반올림하지 않는다(합계에서 버림)")
-    void floorOnTotal() {
-        // 장당 43.33원으로 먼저 자르면 3,000장 = 129,990원이 되지만, 정확히는 130,000원
-        assertEquals(130_000, IncuDeduction.compute(3_000, List.of(box3000(1, 3_000))).amount());
+    @DisplayName("미공제 잔액은 남은 금액의 합")
+    void balance() {
+        assertEquals(1_320_000, IncuDeduction.balance(List.of(open(1, "청우 3타공", 6, 960_000, 960_000, 11, 1), open(2, "동보 6타공", 3, 360_000, 360_000, 11, 5))));
+        assertEquals(0, IncuDeduction.balance(List.of()));
     }
 
     @Test
-    @DisplayName("가져간 인큐 잔량까지만 공제(넘는 애호박은 인큐 없이 키운 것)")
-    void cappedByRemaining() {
-        var r = IncuDeduction.compute(2_000, List.of(box3000(1, 1_500)));
-        assertEquals(1_500, r.sheets());
-        assertEquals(500, r.uncovered());
-        assertEquals(65_000, r.amount());   // 1,500 × 130,000 ÷ 3,000
+    @DisplayName("전부 공제하면 모든 출고분을 먼저 가져간 순서로 채운다")
+    void all() {
+        var opens = List.of(open(1, "A", 6, 960_000, 960_000, 11, 1), open(2, "B", 3, 360_000, 360_000, 11, 5));
+        var r = IncuDeduction.allocate(1_320_000, opens);
+        assertEquals(List.of(new IncuDeduction.Alloc(1, 960_000), new IncuDeduction.Alloc(2, 360_000)), r.allocs());
+        assertEquals(1_320_000, r.allocated());
+        assertEquals(0, r.excess());
     }
 
     @Test
-    @DisplayName("먼저 가져간 출고분부터 쓰고, 출고마다 그때의 단가를 적용")
-    void fifoWithOwnPrices() {
-        var r = IncuDeduction.compute(4_000, List.of(
-                box3000(1, 1_000),                                              // 43,333.33원어치 1,000장
-                new IncuDeduction.Remain(2, 10_000, 160_000, 4_000)));          // 장당 40원
-        assertEquals(List.of(new IncuDeduction.Alloc(1, 1_000), new IncuDeduction.Alloc(2, 3_000)), r.allocs());
-        assertEquals(163_333, r.amount());   // 43,333.33 + 120,000 = 163,333.33 → 163,333
+    @DisplayName("일부만 공제하면 먼저 가져간 출고분부터 쓰고, 박스 단가로 나누어떨어지지 않아도 된다")
+    void partial() {
+        var opens = List.of(open(1, "A", 6, 960_000, 960_000, 11, 1), open(2, "B", 3, 360_000, 360_000, 11, 5));
+        var r = IncuDeduction.allocate(500_000, opens);
+        assertEquals(List.of(new IncuDeduction.Alloc(1, 500_000)), r.allocs());
+        var r2 = IncuDeduction.allocate(1_000_001, opens);
+        assertEquals(List.of(new IncuDeduction.Alloc(1, 960_000), new IncuDeduction.Alloc(2, 40_001)), r2.allocs());
     }
 
     @Test
-    @DisplayName("가져간 인큐가 없으면 공제 없음")
-    void none() {
-        var r = IncuDeduction.compute(500, List.of());
-        assertEquals(0, r.sheets());
-        assertEquals(0, r.amount());
-        assertEquals(500, r.uncovered());
-        assertEquals(0, IncuDeduction.compute(0, List.of(box3000(1, 3_000))).amount());
+    @DisplayName("이미 일부 공제한 출고분은 남은 금액만 쓴다")
+    void usesRemaining() {
+        var opens = List.of(open(1, "A", 6, 960_000, 100_000, 11, 1), open(2, "B", 3, 360_000, 360_000, 11, 5));
+        var r = IncuDeduction.allocate(150_000, opens);
+        assertEquals(List.of(new IncuDeduction.Alloc(1, 100_000), new IncuDeduction.Alloc(2, 50_000)), r.allocs());
     }
 
     @Test
-    void invalid() {
-        assertThrows(IllegalArgumentException.class, () -> IncuDeduction.compute(-1, List.of()));
-        assertThrows(IllegalArgumentException.class, () -> IncuDeduction.compute(1, List.of(new IncuDeduction.Remain(1, 10, 100, 0))));
+    @DisplayName("0원이면 아무것도 공제하지 않고, 잔액보다 많이 입력하면 넘친 금액을 알려 준다")
+    void zeroAndExcess() {
+        var opens = List.of(open(1, "A", 1, 100_000, 100_000, 11, 1));
+        var zero = IncuDeduction.allocate(0, opens);
+        assertTrue(zero.allocs().isEmpty());
+        assertEquals(0, zero.excess());
+        var over = IncuDeduction.allocate(130_000, opens);
+        assertEquals(100_000, over.allocated());
+        assertEquals(30_000, over.excess());
+        var none = IncuDeduction.allocate(500, List.of());
+        assertEquals(500, none.excess());
+        assertTrue(none.allocs().isEmpty());
+    }
+
+    @Test
+    @DisplayName("입력 금액 검사: 비우면 0, 음수·너무 큰 값은 거부")
+    void checkAmount() {
+        assertEquals(0, IncuDeduction.checkAmount(null));
+        assertEquals(500_000, IncuDeduction.checkAmount(500_000L));
+        assertThrows(IllegalArgumentException.class, () -> IncuDeduction.checkAmount(-1L));
+        assertThrows(IllegalArgumentException.class, () -> IncuDeduction.checkAmount(IncuDeduction.MAX_AMOUNT + 1));
+        assertThrows(IllegalArgumentException.class, () -> IncuDeduction.allocate(-1, List.of()));
+    }
+
+    @Test
+    @DisplayName("정산서 비고: 어느 출고분에서 공제했는지(2건까지, 나머지는 외 N건)")
+    void describe() {
+        var opens = List.of(open(1, "청우 인큐 3타공", 2, 300_000, 300_000, 11, 10), open(2, "동보 인큐 6타공", 1, 120_000, 120_000, 11, 21), open(3, "동보 인큐 3타공", 4, 480_000, 480_000, 12, 1));
+        var one = IncuDeduction.allocate(200_000, opens);
+        assertEquals("청우 인큐 3타공 2박스(11/10)", IncuDeduction.describe(one.allocs(), opens));
+        var all = IncuDeduction.allocate(900_000, opens);
+        assertEquals("청우 인큐 3타공 2박스(11/10), 동보 인큐 6타공 1박스(11/21) 외 1건", IncuDeduction.describe(all.allocs(), opens));
+        assertNull(IncuDeduction.describe(List.of(), opens));
     }
 }

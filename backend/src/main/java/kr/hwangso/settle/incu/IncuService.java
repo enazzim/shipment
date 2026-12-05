@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * F8 인큐 자재: 품목·단가, 매입 입고, 업체 결제, 회원 출고, 회원 미수금·업체 미지급금, 재고 실사.
  * 회원 출고는 수량(박스)만 관리한다. 정산(F5)에서 정산 기간에 낸 애호박 개수만큼의 인큐 장수를 장당 단가로 기타 공제하며
- * (incu_deduction 에 장수를 기록), 직접 납부로 표시하면 공제하지 않는다.
+ * (incu_deduction 에 출고분별 공제 금액을 기록), 직접 납부로 표시하면 공제하지 않는다.
  * 금액이 바뀌는 입력은 audit_log 에 남긴다.
  */
 @Service
@@ -285,7 +285,7 @@ public class IncuService {
 
     public record Issue(long id, long itemId, String itemName, long memberId, int memberNo, String memberName, LocalDate issueDate,
                         int qty, long unitPrice, long amount, boolean paidDirect, Long settlementId,
-                        long deductedSheets, long totalSheets) {}
+                        long deductedAmount) {}
 
     /** 출고는 회원·수량만 받는다. 금액은 출고일의 매입 단가로 자동 계산한다(v1.7) */
     public record IssueInput(Long itemId, Long memberId, LocalDate issueDate, Integer qty, Boolean paidDirect) {}
@@ -295,17 +295,16 @@ public class IncuService {
                 SELECT x.id, x.item_id, i.name, x.member_id, m.member_no, m.name, x.issue_date, x.boxes, x.unit_price, x.amount, x.paid_direct,
                        COALESCE((SELECT MAX(d.settlement_id) FROM incu_deduction d JOIN settlement s ON s.id = d.settlement_id
                                   WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), x.settlement_id),
-                       CASE WHEN x.settlement_id IS NOT NULL THEN x.boxes * i.sheets_per_box
-                            ELSE COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d JOIN settlement s ON s.id = d.settlement_id
-                                            WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END,
-                       x.boxes * i.sheets_per_box
+                       CASE WHEN x.settlement_id IS NOT NULL THEN x.amount
+                            ELSE COALESCE((SELECT SUM(d.amount) FROM incu_deduction d JOIN settlement s ON s.id = d.settlement_id
+                                            WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END
                   FROM material_issue x JOIN material_item i ON i.id = x.item_id JOIN member m ON m.id = x.member_id
                  WHERE (:m IS NULL OR x.member_id = :m) AND x.issue_date BETWEEN :f AND :t
                  ORDER BY x.issue_date DESC, x.id DESC
                 """).param("m", memberId).param("f", from == null ? LocalDate.of(2000, 1, 1) : from).param("t", to == null ? FAR : to)
                 .query((rs, n) -> new Issue(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getInt(5), rs.getString(6),
                         rs.getDate(7).toLocalDate(), rs.getInt(8), rs.getLong(9), rs.getLong(10), rs.getBoolean(11),
-                        rs.getObject(12) == null ? null : rs.getLong(12), rs.getLong(13), rs.getLong(14))).list();
+                        rs.getObject(12) == null ? null : rs.getLong(12), rs.getLong(13))).list();
     }
 
     /** 회원 출고. 금액 = 수량 × 출고일의 매입 단가(다음 출고부터 새 단가, 이미 내준 건은 그대로). 정산에서 기타 공제로 차감된다. */
@@ -406,14 +405,14 @@ public class IncuService {
     public record Overview(List<Item> items, List<Receivable> receivables, long receivableTotal, List<Payable> payables, long payableTotal) {}
 
     public Overview overview(LocalDate today) {
-        // 미수금 = 아직 공제하지 않은 인큐 잔량(장) × 장당 단가(출고 때의 박스 단가 ÷ 매수), 합계에서 원 미만 버림
+        // 미수금 = 출고 금액 − 지금까지 정산에서 공제한 금액(직접 납부 표시한 출고분은 제외)
         var receivables = jdbc.sql("""
-                SELECT t.id, t.member_no, t.name, t.withdrawn, COUNT(*), FLOOR(SUM(t.rem * t.unit_price / t.spb))
-                  FROM (SELECT m.id, m.member_no, m.name, m.sort_order, m.status = 'WITHDRAWN' AS withdrawn, x.unit_price, i.sheets_per_box AS spb,
+                SELECT t.id, t.member_no, t.name, t.withdrawn, COUNT(*), SUM(t.rem)
+                  FROM (SELECT m.id, m.member_no, m.name, m.sort_order, m.status = 'WITHDRAWN' AS withdrawn,
                                CASE WHEN x.settlement_id IS NOT NULL THEN 0
-                                    ELSE x.boxes * i.sheets_per_box - COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d
+                                    ELSE x.amount - COALESCE((SELECT SUM(d.amount) FROM incu_deduction d
                                           JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0) END AS rem
-                          FROM material_issue x JOIN member m ON m.id = x.member_id JOIN material_item i ON i.id = x.item_id
+                          FROM material_issue x JOIN member m ON m.id = x.member_id
                          WHERE x.paid_direct = FALSE) t
                  WHERE t.rem > 0
                  GROUP BY t.id, t.member_no, t.name, t.withdrawn, t.sort_order ORDER BY t.sort_order, t.member_no

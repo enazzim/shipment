@@ -102,33 +102,34 @@ describe('단가·매입·출고', () => {
 });
 
 describe('미수금·미지급금·정산 연동', () => {
-  it('미수금은 직접 납부·차감 건을 뺀 합', () => {
+  it('미수금은 직접 납부·차감 건을 뺀 합(출고 금액 − 공제한 금액)', () => {
     const s = stocked();
     const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-21', 2); issue(s, 2, '2026-11-21', 1);
     expect(s.overview().receivableTotal).toBe(90000 + 62000 + 31000);
     s.setPaidDirect(a, true);
     expect(s.unpaidFor(1)).toBe(62000);
     s.setPaidDirect(a, false);
-    s.addDeductions(9, [{ issueId: a, sheets: 6000 }]);   // 3박스(12,000장) 중 절반만 공제
+    s.addDeductions(9, [{ issueId: a, amount: 45000 }]);   // 출고 금액 90,000원 중 절반만 공제
     expect(s.unpaidFor(1)).toBe(45000 + 62000);
-    s.addDeductions(9, [{ issueId: a, sheets: 6000 }, { issueId: b, sheets: 8000 }]);
+    s.addDeductions(9, [{ issueId: a, amount: 45000 }, { issueId: b, amount: 62000 }]);
     expect(s.unpaidFor(1)).toBe(0);
     expect(msg(() => s.deleteIssue(a))).toContain('정산');
     expect(msg(() => s.setPaidDirect(a, true))).toContain('정산');
     s.release(9);
     expect(s.unpaidFor(1)).toBe(152000);
   });
-  it('공제 잔량: 먼저 가져간 순서, 일부만 공제했으면 그만큼 남고 재정산 미리보기는 그 정산이 공제한 장수도 포함', () => {
+  it('미공제 출고분: 먼저 가져간 순서, 일부만 공제했으면 그만큼 남고 재정산 미리보기는 그 정산이 공제한 금액도 포함', () => {
     const s = stocked();
-    const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-12', 1);   // 청우 3타공 4,000매: 12,000장 + 4,000장
-    s.addDeductions(7, [{ issueId: a, sheets: 5000 }]);
-    expect(s.remains(1).map(r => [r.issueId, r.remainingSheets, r.sheetsPerBox])).toEqual([[a, 7000, 4000], [b, 4000, 4000]]);
-    expect(s.remains(1, 7)[0].remainingSheets).toBe(12000);
-    expect(s.listIssues(1)[1]).toMatchObject({ id: a, deductedSheets: 5000, totalSheets: 12000, settlementId: 7 });
+    const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-12', 1);   // 청우 3타공: 90,000원 + 30,000원
+    s.addDeductions(7, [{ issueId: a, amount: 50000 }]);
+    expect(s.opens(1).map(o => [o.issueId, o.amount, o.remaining])).toEqual([[a, 90000, 40000], [b, 30000, 30000]]);
+    expect(s.opens(1, 7)[0].remaining).toBe(90000);
+    expect(s.opens(1)[0]).toMatchObject({ itemName: '청우 인큐 3타공', boxes: 3, issueDate: '2026-11-10' });
+    expect(s.listIssues(1)[1]).toMatchObject({ id: a, deductedAmount: 50000, amount: 90000, settlementId: 7 });
     s.setPaidDirect(b, true);
-    expect(s.remains(1).map(r => r.issueId)).toEqual([a]);   // 직접 납부한 출고분은 공제하지 않는다
+    expect(s.opens(1).map(o => o.issueId)).toEqual([a]);   // 직접 납부한 출고분은 공제하지 않는다
     s.release(7);
-    expect(s.remains(1)[0].remainingSheets).toBe(12000);
+    expect(s.opens(1)[0].remaining).toBe(90000);
   });
   it('업체 결제는 미지급금을 줄이고 없는 업체는 거부', () => {
     const s = stocked();

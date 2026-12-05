@@ -5,7 +5,7 @@ import { StatementView } from '../StatementView';
 import { MemberAdjust } from './MemberAdjust';
 import { docFromPreview } from '../../domain/statement';
 import { won } from '../../domain/settlement';
-import { emptyOpt, feeText, groupPendingByDate, selectedReceiptIds, toMemberOption, type MemberOpt } from '../../domain/settlementFlow';
+import { emptyOpt, feeText, groupPendingByDate, incuAmountOf, selectedReceiptIds, toMemberOption, type MemberOpt } from '../../domain/settlementFlow';
 import { localToday as today } from '../../domain/date';
 
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
@@ -24,7 +24,6 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
   const [auctionTo, setAuctionTo] = useState('');       // 비우면 정산일까지
   const [excludedDates, setExcludedDates] = useState<string[]>([]);   // 대금이 아직 안 들어온 날
   const [chargeFee, setChargeFee] = useState(true);
-  const [includeIncu, setIncludeIncu] = useState(true);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [opts, setOpts] = useState<Record<number, MemberOpt>>({});
   const [preview, setPreview] = useState<BatchPreview | null>(null);
@@ -53,12 +52,12 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
   const request = useCallback((): BatchRequest | null => {
     if (!receiptIds.length) return null;
     return {
-      receiptIds, settleDate, chargeFee, includeIncu, issuerId,
+      receiptIds, settleDate, chargeFee, issuerId,
       auctionFrom: auctionFrom || undefined, auctionTo: auctionTo || undefined,
       priceOverrides: Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])),
       memberOptions: Object.entries(opts).map(([id, o]) => toMemberOption(Number(id), o)).filter((x): x is NonNullable<typeof x> => x != null),
     };
-  }, [receiptIds, settleDate, chargeFee, includeIncu, issuerId, auctionFrom, auctionTo, overrides, opts]);
+  }, [receiptIds, settleDate, chargeFee, issuerId, auctionFrom, auctionTo, overrides, opts]);
 
   // 조건이 바뀔 때마다 자동으로 다시 계산(저장하지 않는다)
   useEffect(() => {
@@ -75,6 +74,15 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
   const reasonMissing = (preview?.members ?? []).some(p => optOf(p.memberId).excluded.length > 0 && !optOf(p.memberId).reason.trim());
   const canConfirm = !!preview && preview.warnings.length === 0 && !reasonMissing && !busy;
   const pickedPreview = preview?.members.find(p => p.memberId === picked) ?? null;
+
+  // 인큐는 자동으로 공제하지 않는다. 한꺼번에 채우기는 각 회원의 미공제 잔액 전부를 입력칸에 넣어 줄 뿐이고, 회원별로 고칠 수 있다.
+  const fillIncu = () => setOpts(prev => {
+    const next = { ...prev };
+    (preview?.members ?? []).forEach(p => { if ((p.incuBalance ?? 0) > 0) next[p.memberId] = { ...(prev[p.memberId] ?? emptyOpt()), incuAmount: String(p.incuBalance) }; });
+    return next;
+  });
+  const clearIncu = () => setOpts(prev => Object.fromEntries(Object.entries(prev).map(([k, o]) => [k, { ...o, incuAmount: undefined }])));
+  const incuTotal = (preview?.members ?? []).reduce((t, p) => t + incuAmountOf(optOf(p.memberId).incuAmount), 0);
 
   const confirm = async () => {
     const req = request();
@@ -144,7 +152,13 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
         </div>
         <div className="toolbar">
           <label className="check"><input type="checkbox" checked={chargeFee} onChange={e => { setChargeFee(e.target.checked); setOpts(prev => Object.fromEntries(Object.entries(prev).map(([k, o]) => [k, { ...o, chargeFee: undefined }]))); }} /> 전 회원 밀린 회비 공제</label>
-          {suppliesMenu && <label className="check"><input type="checkbox" checked={includeIncu} onChange={e => { setIncludeIncu(e.target.checked); setOpts(prev => Object.fromEntries(Object.entries(prev).map(([k, o]) => [k, { ...o, includeIncu: undefined }]))); }} /> 전 회원 인큐 공제</label>}
+          {suppliesMenu && (
+            <>
+              <button disabled={!preview || !preview.members.some(p => (p.incuBalance ?? 0) > 0)} onClick={fillIncu}
+                title="인큐 미공제 잔액이 있는 회원 모두에게 잔액 전부를 공제 금액으로 채웁니다. 회원별로 다시 고칠 수 있습니다">인큐 잔액 전부 채우기</button>
+              <button disabled={!Object.values(opts).some(o => o.incuAmount)} onClick={clearIncu}>인큐 공제 입력 지우기</button>
+            </>
+          )}
         </div>
 
         {preview && (
@@ -174,7 +188,7 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
 
             <h2>4. 회원별 정산 <small>{preview.members.length}명 · 입금액 합계 {won(preview.totalPayout)}원 · 정산 기간 {preview.periodFrom} ~ {preview.periodTo}</small></h2>
             <table className="form" aria-label="회원별 정산">
-              <thead><tr><th>회원</th><th>박스</th><th>판매금액</th><th>공제계</th><th>입금액</th><th>기타 공제</th></tr></thead>
+              <thead><tr><th>회원</th><th>박스</th><th>판매금액</th><th>공제계</th><th>입금액</th>{suppliesMenu && <><th>인큐 미공제</th><th>인큐 공제 금액</th></>}<th>기타 공제</th></tr></thead>
               <tbody>
                 {preview.members.map(p => {
                   const o = optOf(p.memberId);
@@ -186,6 +200,16 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
                       <td className="num">{won(p.result.salesAmount)}</td>
                       <td className="num">{won(p.result.deductionTotal)}</td>
                       <td className={`num${p.result.payout < 0 ? ' bad' : ''}`}>{won(p.result.payout)}{p.result.payout < 0 ? ' (이월)' : ''}</td>
+                      {suppliesMenu && (
+                        <>
+                          <td className="num">{(p.incuBalance ?? 0) > 0 ? won(p.incuBalance ?? 0) : ''}</td>
+                          <td>{(p.incuBalance ?? 0) > 0
+                            ? <input inputMode="numeric" aria-label={`${p.memberName} 인큐 공제 금액`} value={o.incuAmount ?? ''}
+                                className={incuAmountOf(o.incuAmount) > (p.incuBalance ?? 0) ? 'over' : undefined}
+                                onChange={e => setOpt(p.memberId, { ...o, incuAmount: e.target.value.replace(/[^0-9]/g, '') })} />
+                            : ''}</td>
+                        </>
+                      )}
                       <td>{n > 0 ? `${n}건` : ''}{o.chargeFee === false ? ' 회비 안 뺌' : ''}{p.warnings.length ? <span className="bad"> {p.warnings[0]}</span> : null}</td>
                     </tr>
                   );
@@ -193,16 +217,19 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
                 <tr className="sum"><th>합계</th><td className="num">{won(preview.members.reduce((t, p) => t + p.result.totalBoxes, 0))}</td>
                   <td className="num">{won(preview.members.reduce((t, p) => t + p.result.salesAmount, 0))}</td>
                   <td className="num">{won(preview.members.reduce((t, p) => t + p.result.deductionTotal, 0))}</td>
-                  <td className="num">{won(preview.totalPayout)}</td><td /></tr>
+                  <td className="num">{won(preview.totalPayout)}</td>{suppliesMenu && <><td /><td className="num">{incuTotal > 0 ? won(incuTotal) : ''}</td></>}<td /></tr>
               </tbody>
             </table>
-            <p className="hint">회원 이름을 누르면 그 회원의 기타 공제(회비·인큐·수수료 제외·여러 줄)를 고치고 오른쪽에서 정산서를 볼 수 있습니다.</p>
+            {suppliesMenu && <p className="hint">인큐는 자동으로 공제하지 않습니다. 회원별 '인큐 공제 금액'에 이번에 뺄 금액을 적으세요(전부·일부·0 모두 가능). 빼지 않은 나머지는 인큐 미수로 남아 다음 정산에 다시 나옵니다.</p>}
+            <p className="hint">회원 이름을 누르면 그 회원의 기타 공제(회비·인큐 내역·수수료 제외·여러 줄)를 고치고 오른쪽에서 정산서를 볼 수 있습니다.</p>
+            {preview.members.flatMap(p => (p.notices ?? []).map((n, i) => <p key={`${p.memberId}-${i}`} className="bad" role="alert">⚠ {p.memberNo}. {p.memberName}: {n}</p>))}
 
             {pickedPreview && (
               <div className="panel">
                 <h3>{pickedPreview.memberNo}. {pickedPreview.memberName} 기타 공제</h3>
                 <MemberAdjust key={pickedPreview.memberId} lines={pickedPreview.result.lines} opt={optOf(pickedPreview.memberId)} onChange={o => setOpt(pickedPreview.memberId, o)}
-                  defaultFee={chargeFee} defaultIncu={includeIncu} suppliesMenu={suppliesMenu}
+                  defaultFee={chargeFee} suppliesMenu={suppliesMenu}
+                  incuBalance={pickedPreview.incuBalance} incuOpen={pickedPreview.incuOpen}
                   feeText={feeText(pickedPreview.unpaidFeeMonths, pickedPreview.unpaidFeeAmount)} />
               </div>
             )}

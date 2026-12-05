@@ -74,7 +74,7 @@ function StatusTab({ ov }: { ov: IncuOverview }) {
         </tbody>
       </table>
 
-      <h2>회원 미수금 <small>정산 때 낸 애호박 개수만큼(1개 = 인큐 1장) 장당 단가로 기타 공제됩니다 · 가져간 인큐 잔량까지만</small></h2>
+      <h2>회원 미수금 <small>정산 때 반장님이 입력한 금액만큼 기타 공제로 빠집니다(자동으로 공제하지 않음) · 출고 금액 − 공제한 금액</small></h2>
       <table className="form" aria-label="회원 미수금">
         <thead><tr><th>번호</th><th>이름</th><th>미수 건수</th><th>미수금</th></tr></thead>
         <tbody>
@@ -138,10 +138,10 @@ function IssueTab({ api, members, items, version, run }: { api: Api; members: Me
             <tr key={r.id}>
               <td>{r.issueDate}</td><td>{r.memberNo}. {r.memberName}</td><td>{r.itemName}</td>
               <td className="num">{won(r.qty)}</td><td className="num">{won(r.unitPrice)}</td><td className="num">{won(r.amount)}</td>
-              <td>{r.deductedSheets >= r.totalSheets && r.deductedSheets > 0 ? `전부 공제(정산 #${r.settlementId})`
-                : r.deductedSheets > 0 ? `일부 공제 ${won(r.deductedSheets)} / ${won(r.totalSheets)}장`
+              <td>{r.deductedAmount >= r.amount && r.deductedAmount > 0 ? `전부 공제(정산 #${r.settlementId})`
+                : r.deductedAmount > 0 ? `일부 공제 ${won(r.deductedAmount)} / ${won(r.amount)}원`
                 : r.paidDirect ? '직접 납부' : <b>미수</b>}</td>
-              <td>{r.deductedSheets === 0 && <>
+              <td>{r.deductedAmount === 0 && <>
                 <button aria-label={`출고 ${r.id} 직접 납부 ${r.paidDirect ? '취소' : '표시'}`} onClick={() => void run(() => api.incuSetPaidDirect(r.id, !r.paidDirect), r.paidDirect ? '직접 납부 표시를 취소했습니다' : '직접 납부로 표시했습니다')}>{r.paidDirect ? '납부 취소' : '직접 납부'}</button>{' '}
                 <button aria-label={`출고 ${r.id} 삭제`} onClick={() => { if (window.confirm(`${r.memberName} 님 ${r.itemName} ${r.qty}단위 출고를 지울까요?`)) void run(() => api.incuDeleteIssue(r.id), '출고를 지웠습니다'); }}>삭제</button>
               </>}</td>

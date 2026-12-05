@@ -5,7 +5,7 @@ import { StatementView } from '../StatementView';
 import { MemberAdjust } from './MemberAdjust';
 import { docFromPreview } from '../../domain/statement';
 import { won } from '../../domain/settlement';
-import { emptyOpt, feeText, manualDeductionsOf, resettleImpact, type MemberOpt } from '../../domain/settlementFlow';
+import { emptyOpt, feeText, incuAmountOf, manualDeductionsOf, resettleImpact, type MemberOpt } from '../../domain/settlementFlow';
 import { localToday as today } from '../../domain/date';
 
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
@@ -34,7 +34,7 @@ export function ResettlePanel({ api, target, suppliesMenu, onDone, onCancel }: {
 
   const request = useCallback((): PreviewRequest => ({
     receiptIds: target.receiptIds, settleDate,
-    chargeFee: opt.chargeFee ?? true, includeIncu: opt.includeIncu ?? true,
+    chargeFee: opt.chargeFee ?? true, incuAmount: incuAmountOf(opt.incuAmount) || null,
     priceOverrides: Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])),
     commissionExcludedCodes: opt.excluded, manualDeductions: manualDeductionsOf(opt.manual),
     issuerId: issuerId ?? undefined, reason: opt.reason.trim() || undefined,
@@ -46,6 +46,15 @@ export function ResettlePanel({ api, target, suppliesMenu, onDone, onCancel }: {
       .catch(e => { if (live) { setPreview(null); setError(msgOf(e)); } });
     return () => { live = false; };
   }, [api, request]);
+
+  // 재정산은 이전 판이 공제한 인큐 금액을 기본값으로 시작한다(안 그러면 조용히 빠진다)
+  const [incuPrefilled, setIncuPrefilled] = useState(false);
+  useEffect(() => {
+    if (incuPrefilled || !preview?.previous) return;
+    setIncuPrefilled(true);
+    const prev = preview.previous.incuAmount ?? 0;
+    if (prev > 0) setOpt(o => (o.incuAmount === undefined ? { ...o, incuAmount: String(prev) } : o));
+  }, [preview, incuPrefilled]);
 
   const blocked = preview?.previous?.canResettle === false;
   const reasonMissing = !opt.reason.trim();
@@ -84,7 +93,8 @@ export function ResettlePanel({ api, target, suppliesMenu, onDone, onCancel }: {
                 ))}
               </tbody>
             </table>
-            <MemberAdjust lines={preview.result.lines} opt={opt} onChange={setOpt} defaultFee={true} defaultIncu={true} suppliesMenu={suppliesMenu}
+            <MemberAdjust lines={preview.result.lines} opt={opt} onChange={setOpt} defaultFee={true} suppliesMenu={suppliesMenu}
+              incuBalance={preview.incuBalance} incuOpen={preview.incuOpen}
               feeText={feeText(preview.unpaidFeeMonths, preview.unpaidFeeAmount)} reasonAlways />
             {preview.previous && (
               <div className={`resettle${blocked ? ' blocked' : ''}`}>

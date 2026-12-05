@@ -60,19 +60,19 @@ public class SettlementService {
      * @param auctionFrom      평균 시세에 쓸 공판 결과 기간(비우면 첫 선별일 ~ 정산일)
      * @param priceOverrides   반장님이 직접 고친 시세(출고처 코드 → 시세). 없으면 자동(주간 시세 / 공판장 평균)
      * @param chargeFee        이번 정산에서 밀린 회비를 공제할지
-     * @param includeIncu      미수 인큐 대금을 공제할지
+     * @param incuAmount       이번에 공제할 인큐 금액(반장님이 입력, 비우면 0). 자동으로 공제하지 않는다
      * @param commissionExcludedCodes 수수료 제외 등급(예외, 사유 필수)
      * @param manualDeductions 수기 공제(여러 건, 사유 필수)
      * @param reason           재정산·예외 사유
      */
     public record PreviewRequest(List<Long> receiptIds, LocalDate settleDate, LocalDate auctionFrom, LocalDate auctionTo,
-                                 Map<String, Long> priceOverrides, boolean chargeFee, boolean includeIncu,
+                                 Map<String, Long> priceOverrides, boolean chargeFee, Long incuAmount,
                                  Set<String> commissionExcludedCodes, List<ExtraDeduction> manualDeductions,
                                  Long issuerId, String reason) {}
 
     /** 이 선별 건들의 앞선 정산(확정된 것). 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
     public record Previous(long settlementId, int revision, long payout, long paidBefore, boolean transferred,
-                           long paidSoFar, boolean canResettle, String blockedReason) {}
+                           long paidSoFar, boolean canResettle, String blockedReason, long incuAmount) {}   // incuAmount = 이전 판이 공제한 인큐 금액(재정산 화면의 기본값)
 
     /** 선별일별 출고처 수량(정산서의 선별일별 박스 내역) */
     public record SortDay(LocalDate date, Map<String, Integer> qty) {}
@@ -82,7 +82,9 @@ public class SettlementService {
                           LocalDate auctionFrom, LocalDate auctionTo,
                           Map<String, Long> appliedPrices, Map<String, String> priceSource,
                           SettlementResult result, RateSnapshot rates, List<String> warnings, Previous previous,
-                          List<String> notices, List<SortDay> days, long unpaidFeeMonths, long unpaidFeeAmount) {}
+                          List<String> notices, List<SortDay> days, long unpaidFeeMonths, long unpaidFeeAmount,
+                          long incuBalance, List<IncuDeduction.Open> incuOpen) {}
+    // incuBalance·incuOpen = 이 회원의 인큐 미공제 잔액과 그 내역(먼저 가져간 순서). 인큐 공제를 입력하지 않아도 보여 준다
     // unpaidFeeMonths·unpaidFeeAmount = 회비 공제를 켜지 않아도 보여 주는 '미차감 회비'(정산 화면의 "미차감 2개월 60,000원")
     // warnings = 확정을 막는 문제(시세 없음 등), notices = 참고용 안내(확정은 막지 않는다)
 
@@ -163,7 +165,8 @@ public class SettlementService {
                        LocalDate auctionFrom, LocalDate auctionTo, SettlementInput input, Map<String, Long> prices,
                        Map<String, String> source, RateSnapshot rates, List<String> warnings, List<String> notices,
                        List<IncuDeduction.Alloc> incuAllocs, List<Long> carryIds, String feeMonthAfter, Set<String> excluded,
-                       List<SortDay> days, long anchorReceiptId, long unpaidFeeMonths, long unpaidFeeAmount) {}
+                       List<SortDay> days, long anchorReceiptId, long unpaidFeeMonths, long unpaidFeeAmount,
+                       long incuBalance, List<IncuDeduction.Open> incuOpen) {}
 
     /**
      * 미리보기. 이미 확정된 정산(재정산)은 확정할 때와 똑같은 금액이 보이도록, 이전 판의 효과(이월·회비 월·인큐 연결)를
@@ -195,12 +198,13 @@ public class SettlementService {
             Long later = laterConfirmed(p);
             return new Previous(p.id(), p.revision(), p.payout(), p.paidBefore(), p.transferred(),
                     SettlementRules.paidSoFar(p.transferred(), p.payout(), p.paidBefore()),
-                    later == null, later == null ? null : blockedMessage(later));
+                    later == null, later == null ? null : blockedMessage(later),
+                    jdbc.sql("SELECT COALESCE(SUM(amount), 0) FROM settlement_deduction WHERE settlement_id = :id AND type = 'INCU'").param("id", p.id()).query(Long.class).single());
         }).orElse(null);
         return new Preview(ids(req), c.member().id(), c.member().name(), c.member().memberNo(),
                 c.periodFrom(), c.periodTo(), c.settleDate(), c.auctionFrom(), c.auctionTo(),
                 c.prices(), c.source(), r, c.rates(), c.warnings(), previous, c.notices(), c.days(),
-                c.unpaidFeeMonths(), c.unpaidFeeAmount());
+                c.unpaidFeeMonths(), c.unpaidFeeAmount(), c.incuBalance(), c.incuOpen());
     }
 
     private Ctx build(PreviewRequest req) {
@@ -309,18 +313,17 @@ public class SettlementService {
         }
 
         record Item(long id, long amount, String memo) {}
-        // 인큐: 낸 애호박 개수(환산 박스 × 20) = 쓴 인큐 장수. 장당 단가(박스 단가 ÷ 매수)로, 가져간 잔량까지만 공제한다.
+        // 인큐: 자동으로 공제하지 않는다. 반장님이 입력한 금액만큼, 먼저 가져간 출고분부터 미공제 금액 한도에서 공제한다.
+        List<IncuDeduction.Open> incuOpen = incuOpens(member.id());
+        long incuBalance = IncuDeduction.balance(incuOpen);
+        long incuAmount = IncuDeduction.checkAmount(req.incuAmount());
         List<IncuDeduction.Alloc> incuAllocs = List.of();
-        if (req.includeIncu()) {
-            long boxes = lines.stream().mapToLong(OutletLine::boxes).sum();
-            IncuDeduction.Result inc = IncuDeduction.compute(IncuDeduction.pieces(boxes), incuRemains(member.id()));
-            if (inc.sheets() > 0) {
-                extras.add(new ExtraDeduction(DeductionType.INCU, "인큐 %,d장(애호박 %,d개)".formatted(inc.sheets(), inc.pieces()), inc.amount()));
-                incuAllocs = inc.allocs();
-            }
-            if (inc.sheets() > 0 && inc.uncovered() > 0) {
-                notices.add("인큐 잔량이 모자라 애호박 %,d개 중 %,d개분(%,d장)만 공제했습니다. 가져간 인큐보다 많이 출하했는지 확인해 주세요."
-                        .formatted(inc.pieces(), inc.sheets(), inc.sheets()));
+        if (incuAmount > 0) {
+            IncuDeduction.Result inc = IncuDeduction.allocate(incuAmount, incuOpen);
+            extras.add(new ExtraDeduction(DeductionType.INCU, IncuDeduction.describe(inc.allocs(), incuOpen), incuAmount));
+            incuAllocs = inc.allocs();
+            if (inc.excess() > 0) {
+                notices.add("인큐 미공제 잔액(%,d원)보다 %,d원 많이 공제합니다. 입력한 금액을 확인해 주세요.".formatted(incuBalance, inc.excess()));
             }
         }
 
@@ -341,20 +344,22 @@ public class SettlementService {
         return new Ctx(member, periodFrom, periodTo, settleDate, auctionFrom, auctionTo, input, applied, source,
                 master.rateSnapshot(settleDate), warnings, notices,
                 incuAllocs, carries.stream().map(Item::id).toList(), feeMonthAfter, excluded,
-                days, heads.get(0).id(), unpaidFeeMonths, unpaidFeeMonths * master.membershipFee(settleDate));
+                days, heads.get(0).id(), unpaidFeeMonths, unpaidFeeMonths * master.membershipFee(settleDate),
+                incuBalance, incuOpen.stream().filter(o -> o.remaining() > 0).toList());
     }
 
-    /** 회원이 가져간 인큐 중 아직 공제하지 않은 장수(먼저 가져간 순서). 직접 납부로 표시한 출고분은 뺀다. */
-    private List<IncuDeduction.Remain> incuRemains(long memberId) {
+    /** 회원이 가져간 인큐 중 아직 다 공제하지 않은 출고분(먼저 가져간 순서). 직접 납부로 표시한 출고분은 뺀다. */
+    private List<IncuDeduction.Open> incuOpens(long memberId) {
         return jdbc.sql("""
-                SELECT x.id, x.boxes * it.sheets_per_box - COALESCE((SELECT SUM(d.sheets) FROM incu_deduction d
-                           JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0),
-                       x.unit_price, it.sheets_per_box
+                SELECT x.id, x.issue_date, it.name, x.boxes, x.amount,
+                       x.amount - COALESCE((SELECT SUM(d.amount) FROM incu_deduction d
+                                             JOIN settlement s ON s.id = d.settlement_id WHERE d.issue_id = x.id AND s.status = 'CONFIRMED'), 0)
                   FROM material_issue x JOIN material_item it ON it.id = x.item_id
                  WHERE x.member_id = :m AND x.paid_direct = FALSE AND x.settlement_id IS NULL
                  ORDER BY x.issue_date, x.id
                 """).param("m", memberId)
-                .query((rs, i) -> new IncuDeduction.Remain(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getInt(4))).list();
+                .query((rs, i) -> new IncuDeduction.Open(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getString(3), rs.getInt(4), rs.getLong(5), rs.getLong(6)))
+                .list().stream().filter(o -> o.remaining() > 0).toList();
     }
 
     // ───── 확정(재정산 포함) ─────
@@ -459,8 +464,8 @@ public class SettlementService {
         }
 
         for (IncuDeduction.Alloc a : c.incuAllocs())
-            jdbc.sql("INSERT INTO incu_deduction (settlement_id, issue_id, sheets) VALUES (:s, :i, :n)")
-                    .param("s", sid).param("i", a.issueId()).param("n", a.sheets()).update();
+            jdbc.sql("INSERT INTO incu_deduction (settlement_id, issue_id, amount) VALUES (:s, :i, :n)")
+                    .param("s", sid).param("i", a.issueId()).param("n", a.amount()).update();
         if (!c.carryIds().isEmpty())
             jdbc.sql("UPDATE carry_over SET applied_settlement_id = :s WHERE id IN (:ids)")
                     .param("s", sid).param("ids", c.carryIds()).update();
@@ -540,8 +545,8 @@ public class SettlementService {
 
     // ───── 일괄 정산 ─────
 
-    /** 회원별 정산 옵션(회비·인큐 공제 여부, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값을 쓴다. */
-    public record MemberOption(long memberId, Boolean chargeFee, Boolean includeIncu, List<ExtraDeduction> manualDeductions,
+    /** 회원별 정산 옵션(회비 공제 여부, 인큐 공제 금액, 수기 공제 여러 줄, 수수료 제외). 없으면 전체 기본값을 쓴다(인큐는 0원). */
+    public record MemberOption(long memberId, Boolean chargeFee, Long incuAmount, List<ExtraDeduction> manualDeductions,
                                Set<String> commissionExcludedCodes, String reason) {}
 
     /**
@@ -551,7 +556,7 @@ public class SettlementService {
      * @param priceOverrides 등급 시세를 모든 회원에게 같게 직접 고치는 값(코드 → 시세)
      */
     public record BatchRequest(List<Long> receiptIds, LocalDate settleDate, LocalDate auctionFrom, LocalDate auctionTo,
-                               Map<String, Long> priceOverrides, boolean chargeFee, boolean includeIncu, Long issuerId,
+                               Map<String, Long> priceOverrides, boolean chargeFee, Long issuerId,
                                List<MemberOption> memberOptions) {}
 
     public record BatchPreview(LocalDate periodFrom, LocalDate periodTo, LocalDate settleDate,
@@ -593,7 +598,7 @@ public class SettlementService {
                 : req.memberOptions().stream().filter(x -> x.memberId() == g.memberId()).findFirst().orElse(null);
         return new PreviewRequest(g.receiptIds(), req.settleDate(), req.auctionFrom(), req.auctionTo(), req.priceOverrides(),
                 o != null && o.chargeFee() != null ? o.chargeFee() : req.chargeFee(),
-                o != null && o.includeIncu() != null ? o.includeIncu() : req.includeIncu(),
+                o == null ? null : o.incuAmount(),
                 o == null ? Set.of() : o.commissionExcludedCodes(), o == null ? List.of() : o.manualDeductions(),
                 req.issuerId(), o == null ? null : o.reason());
     }
