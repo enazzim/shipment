@@ -352,7 +352,8 @@ table.form input.over { border-color: var(--warn); background: #fef2f2; }
 
 /* 작목반 문서함(F12) */
 .doc-cols { display: grid; grid-template-columns: minmax(420px, 1.1fr) minmax(380px, 1fr); gap: 1rem; align-items: start; margin-top: .4rem; }
-.doc-page table.list tr[onclick], .doc-page table.list tbody tr { cursor: pointer; }
+.doc-page table.list tbody tr { cursor: pointer; }
+.doc-page table.list td:nth-child(1), .doc-page table.list td:nth-child(2), .doc-page table.list td:nth-child(4), .doc-page table.list td:nth-child(5) { white-space: nowrap; }
 .doc-page table.list tr.on td, .doc-page table.list tr.on th { background: var(--accent-weak); }
 .doc-meta { color: var(--muted); font-size: .9rem; margin: .2rem 0 .5rem; }
 .doc-memo { margin: .2rem 0 .5rem; white-space: pre-wrap; }
