@@ -28,12 +28,12 @@ public class ApiExceptionHandler {
         return pd;
     }
 
-    /** 사진이 너무 클 때 */
+    /** 사진·문서 파일이 너무 클 때 */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ProblemDetail tooLarge(MaxUploadSizeExceededException e) {
         ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
         pd.setTitle("입력 확인 필요");
-        pd.setDetail("사진 파일이 너무 큽니다. 한 장은 25MB 이하로 올려 주세요.");
+        pd.setDetail("파일이 너무 큽니다. 한 개는 25MB 이하로, 한 번에 올리는 파일은 모두 합쳐 120MB 이하로 올려 주세요.");
         return pd;
     }
 }

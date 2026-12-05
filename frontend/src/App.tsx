@@ -10,6 +10,7 @@ import { ReportPage } from './pages/ReportPage';
 import { IncuPage } from './pages/IncuPage';
 import { AnalysisPage } from './pages/AnalysisPage';
 import { LedgerPage } from './pages/LedgerPage';
+import { DocumentPage } from './pages/DocumentPage';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
 import { HelpPage } from './pages/HelpPage';
@@ -24,6 +25,7 @@ const TABS = [
   { key: 'analysis', label: '분석' },
   { key: 'ledger', label: '장부' },
   { key: 'member', label: '회원' },
+  { key: 'documents', label: '문서함' },
   { key: 'master', label: '기준정보' },
   { key: 'admin', label: '관리' },
 ] as const;
@@ -100,6 +102,7 @@ export default function App() {
         {tab === 'analysis' && <AnalysisPage api={api} suppliesMenu={supplies} />}
         {tab === 'ledger' && <LedgerPage api={api} />}
         {tab === 'member' && <MemberPage api={api} />}
+        {tab === 'documents' && <DocumentPage api={api} onGo={goTab} />}
         {tab === 'master' && <MasterPage api={api} />}
         {tab === 'admin' && <AdminPage api={api} onPasswordChanged={refreshAuth} onBackupChanged={checkBackup} />}
       </main>

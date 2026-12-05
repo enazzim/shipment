@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW, START, TOPICS } from './content';
 
-const TAB_KEYS = ['receipt', 'price', 'settle', 'incu', 'report', 'analysis', 'ledger', 'member', 'master', 'admin'];
+const TAB_KEYS = ['receipt', 'price', 'settle', 'incu', 'report', 'analysis', 'ledger', 'member', 'documents', 'master', 'admin'];
 
 describe('사용설명서 원고', () => {
   it('화면(탭)마다 설명이 하나씩 있다', () => {

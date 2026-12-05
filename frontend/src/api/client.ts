@@ -27,6 +27,8 @@ import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { allocateIncu, checkIncuAmount, describeIncu, incuBalance } from '../domain/incuDeduction';
 import { draftFrom, movedOrder, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
 import { addDays, localToday, weekStartTuesday } from '../domain/date';
+import type { DocCategory, DocCreated, DocDetail, DocInput, DocListed, DocQuery } from '../domain/documents';
+import { DocumentStore } from '../domain/documentStore';
 
 export interface Auction {
   id?: number; saleDate: string; marketId: number; marketName?: string; outletCode: string;
@@ -89,6 +91,22 @@ export interface Api {
   updateMarket(id: number, i: { name: string; active?: boolean }): Promise<void>;
   /** 공판장 표시 순서를 한 칸 옮긴다(반장님이 정한다). markets() 와 시세·분석 화면의 공판장 순서가 이를 따른다 */
   moveMarket(id: number, dir: 'up' | 'down'): Promise<void>;
+  // F12 작목반 문서함
+  documentCategories(): Promise<DocCategory[]>;
+  documentCreateCategory(i: { name: string; active?: boolean }): Promise<{ id: number }>;
+  documentUpdateCategory(id: number, i: { name: string; active?: boolean }): Promise<void>;
+  documentMoveCategory(id: number, dir: 'up' | 'down'): Promise<void>;
+  documents(q?: DocQuery): Promise<DocListed[]>;
+  documentDetail(id: number): Promise<DocDetail>;
+  /** 새 문서(버전 1)를 올린다. notice = 이 종류의 안내(예: 회칙 → 기준정보 단가 확인) */
+  documentCreate(input: DocInput, files: File[]): Promise<DocCreated>;
+  documentUpdate(id: number, input: DocInput): Promise<void>;
+  /** 새 버전을 올린다. 예전 버전의 파일은 이력으로 남는다 */
+  documentAddVersion(id: number, v: { note: string; docDate: string | null }, files: File[]): Promise<{ versionNo: number }>;
+  documentDeleteVersion(id: number, versionId: number): Promise<void>;
+  documentDelete(id: number): Promise<void>;
+  /** 파일을 열 수 있는 주소. download 이면 항상 내려받는다(PDF·사진은 기본으로 화면에서 바로 열린다) */
+  documentFileUrl(fileId: number, download?: boolean): string;
   issuers(): Promise<Issuer[]>;
   createIssuer(i: IssuerInput): Promise<{ id: number }>;
   updateIssuer(id: number, i: IssuerInput): Promise<void>;
@@ -214,8 +232,9 @@ const readAsDataUrl = async (f: File): Promise<string> => {
 };
 
 /** 사진 여러 장 올리기(multipart). 오류 메시지는 http() 와 같게 서버 안내문을 그대로 보여 준다 */
-async function upload<T>(url: string, files: File[]): Promise<T> {
+async function upload<T>(url: string, files: File[], fields: Record<string, string | number | null | undefined> = {}): Promise<T> {
   const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => { if (v != null && v !== '') fd.append(k, String(v)); });
   files.forEach(f => fd.append('files', f, f.name));
   const res = await fetch(url, { method: 'POST', headers: { 'X-Requested-With': 'hwangso' }, body: fd });
   if (res.status === 401) window.dispatchEvent(new Event('hwangso:unauthorized'));
@@ -312,6 +331,18 @@ export const serverApi: Api = {
   createMarket: i => http('POST', '/api/markets', i),
   updateMarket: (id, i) => http('PUT', `/api/markets/${id}`, i),
   moveMarket: (id, dir) => http('POST', `/api/markets/${id}/move` + q({ dir })),
+  documentCategories: () => http('GET', '/api/documents/categories'),
+  documentCreateCategory: i => http('POST', '/api/documents/categories', i),
+  documentUpdateCategory: (id, i) => http('PUT', `/api/documents/categories/${id}`, i),
+  documentMoveCategory: (id, dir) => http('POST', `/api/documents/categories/${id}/move` + q({ dir })),
+  documents: query => http('GET', '/api/documents' + q({ ...(query?.category != null ? { category: query.category } : {}), ...(query?.year != null ? { year: query.year } : {}), ...(query?.q?.trim() ? { q: query.q.trim() } : {}) })),
+  documentDetail: id => http('GET', `/api/documents/${id}`),
+  documentCreate: (input, files) => upload('/api/documents', files, { categoryId: input.categoryId, title: input.title, docDate: input.docDate, memo: input.memo }),
+  documentUpdate: (id, input) => http('PUT', `/api/documents/${id}`, input),
+  documentAddVersion: (id, v, files) => upload(`/api/documents/${id}/versions`, files, { note: v.note, docDate: v.docDate }),
+  documentDeleteVersion: (id, versionId) => http('DELETE', `/api/documents/${id}/versions/${versionId}`),
+  documentDelete: id => http('DELETE', `/api/documents/${id}`),
+  documentFileUrl: (fileId, download) => `/api/documents/files/${fileId}` + (download ? '?download=true' : ''),
   issuers: () => http('GET', '/api/issuers'),
   createIssuer: i => http('POST', '/api/issuers', i),
   updateIssuer: (id, i) => http('PUT', `/api/issuers/${id}`, i),
@@ -556,6 +587,7 @@ export function demoApi(): Api {
     }),
   );   // 간단 장부(F10) 데모 저장소
   const incu = new IncuStore(() => MEMBERS, localToday);   // 인큐 자재(F8) 데모 저장소
+  const docs = new DocumentStore(localToday);                // 작목반 문서함(F12) 데모 저장소
   const photos = new Map<number, ReceiptImage[]>();   // 영수증 사진(데모는 브라우저 메모리에만)
   let photoSeq = 1;
 
@@ -1011,6 +1043,18 @@ export function demoApi(): Api {
       if (MARKETS.some(x => x.name === name && x.id !== id)) throw new Error(`이미 같은 이름의 공판장이 있습니다: ${name}`);
       m.name = name; m.active = i.active ?? m.active;
     },
+    documentCategories: async () => docs.categories(),
+    documentCreateCategory: async i => ({ id: docs.createCategory(i) }),
+    documentUpdateCategory: async (id, i) => docs.updateCategory(id, i),
+    documentMoveCategory: async (id, dir) => docs.moveCategory(id, dir),
+    documents: async query => docs.list(query),
+    documentDetail: async id => docs.detail(id),
+    documentCreate: async (input, files) => docs.create(input, files),
+    documentUpdate: async (id, input) => docs.update(id, input),
+    documentAddVersion: async (id, v, files) => ({ versionNo: docs.addVersion(id, v, files) }),
+    documentDeleteVersion: async (id, versionId) => docs.deleteVersion(id, versionId),
+    documentDelete: async id => docs.delete(id),
+    documentFileUrl: fileId => docs.fileUrl(fileId),
     moveMarket: async (id, dir) => {
       const i = MARKETS.findIndex(x => x.id === id);
       if (i < 0) throw new Error(`공판장을 찾을 수 없습니다: ${id}`);
