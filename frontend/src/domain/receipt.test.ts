@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoPacking, cleanMemo, convertedBoxes, DEFAULT_CHECK, findSuspects, firstFlaggedUp, isEmptyRow, lastFlaggedDown, sameMemo, sameOverRequested, validateCheckRules, validateSave,
+  autoPacking, cleanMemo, convertedBoxes, DEFAULT_CHECK, findSuspects, firstFlaggedUp, isEmptyRow, lastFlaggedDown, memberLabel, pickMember, sameMemo, sameOverRequested, savedRowIndexes, validateCheckRules, validateSave,
   type CheckRules, type OutletInfo, type SaveRowIn,
 } from './receipt';
 
@@ -323,5 +323,40 @@ describe('선별 비고(v1.5: 원물 선별 없음)', () => {
     expect(sameMemo('잔량', { ...row(1, 0), memo: ' 잔량 ' })).toBe(true);
     expect(sameMemo('잔량', { ...row(1, 0), memo: '' })).toBe(false);
     expect(cleanMemo('  가 ')).toBe('가');
+  });
+});
+
+describe('입력 줄: 저장된 회원만 처음에 보이고, 나머지는 추가해서 넣는다(v1.7)', () => {
+  const rows = [
+    { memberNo: 1, name: '김황소' }, { memberNo: 2, name: '박농부' }, { memberNo: 3, name: '박농민' }, { memberNo: 12, name: '이운송' }, { memberNo: 13, name: '홍길동' },
+  ];
+  it('그날 저장된 선별이 있는 회원의 위치만 처음에 보인다', () => {
+    expect(savedRowIndexes([{ receiptId: null }, { receiptId: 7 }, { receiptId: null }, { receiptId: 9 }])).toEqual([1, 3]);
+    expect(savedRowIndexes([{ receiptId: null }])).toEqual([]);
+  });
+  it('이름표·번호·이름·일부 이름으로 찾는다', () => {
+    expect(memberLabel(rows[3])).toBe('12. 이운송');
+    expect(pickMember('12. 이운송', rows, [])).toEqual({ index: 3 });
+    expect(pickMember('12', rows, [])).toEqual({ index: 3 });          // 번호
+    expect(pickMember(' 홍길동 ', rows, [])).toEqual({ index: 4 });    // 이름
+    expect(pickMember('운송', rows, [])).toEqual({ index: 3 });        // 이름 일부(한 명)
+  });
+  it('번호 1 은 번호가 같은 회원만(이름에 1 이 들어간 회원과 섞이지 않는다)', () => {
+    expect(pickMember('1', rows, [])).toEqual({ index: 0 });
+  });
+  it('후보가 여럿이면 고르게 하고, 정확한 이름표로는 구분된다', () => {
+    const e = pickMember('박농', rows, []);
+    expect('error' in e && e.error).toContain('여럿');
+    expect('error' in e && e.error).toContain('2. 박농부');
+    expect(pickMember('3. 박농민', rows, [])).toEqual({ index: 2 });
+  });
+  it('이미 줄에 있는 회원은 다시 넣지 않는다', () => {
+    const e = pickMember('13', rows, [4]);
+    expect('error' in e && e.error).toBe('13. 홍길동 님은 이미 입력 줄에 있습니다');
+    expect(pickMember('박농', rows, [1])).toEqual({ index: 2 });   // 둘 중 하나가 이미 있으면 남은 한 명
+  });
+  it('없는 회원·빈 입력은 안내', () => {
+    expect((pickMember('99', rows, []) as { error: string }).error).toContain('찾을 수 없습니다');
+    expect((pickMember('  ', rows, []) as { error: string }).error).toContain('입력해 주세요');
   });
 });

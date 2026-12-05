@@ -53,6 +53,9 @@ label.check { display: block; margin: .25rem 0; }
 .xgrid thead th.g-DISTRIBUTOR_SETTLED { background: #fde9d9; }
 .xgrid thead th.g-PACK { background: #ece9fe; }
 .xgrid .rowhead { position: sticky; left: 0; z-index: 1; background: #fafafa; text-align: left; }
+.xgrid .rowhead .rowdel { float: right; border: 0; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1; padding: 0 .2rem; cursor: pointer; border-radius: 3px; }
+.xgrid .rowhead .rowdel:hover { color: var(--warn); background: #fee2e2; }
+.xgrid td.grid-empty { text-align: center; color: var(--muted); padding: 1.1rem .5rem; height: auto; white-space: normal; cursor: default; }
 .xgrid thead .rowhead { z-index: 3; }
 .xgrid .total { background: #f8faf9; font-weight: 700; }
 .xgrid tfoot td, .xgrid tfoot th { position: sticky; bottom: 0; background: #f2f4f7; font-weight: 700; }
@@ -124,9 +127,8 @@ table.list tr.add-row td { background: #fafafa; }
 .inline-field input { width: 7rem; text-align: right; }
 
 /* 입고 입력 */
-.daystrip, .suspects { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .3rem 0; }
-.daystrip button { padding: .15rem .55rem; font-size: .85rem; border-radius: 12px; }
-.daystrip button.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.suspects { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .3rem 0; }
+.addbar input { width: 12rem; }
 .suspects button { padding: .15rem .55rem; font-size: .85rem; border-radius: 12px; }
 .suspects button.warn { border-color: #f1a5a0; background: #fef2f2; color: var(--warn); font-weight: 700; }
 .suspects button.ack { border-color: #f3d79a; background: #fffbeb; color: #b45309; }

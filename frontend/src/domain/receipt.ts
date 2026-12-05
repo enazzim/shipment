@@ -192,3 +192,43 @@ export function autoPacking(prev: number[][], next: number[][], boxesPerUnit: nu
     return copy;
   });
 }
+
+// ───── 입력 줄(그날 선별을 가져온 회원만 보인다, v1.7) ─────
+
+/** 처음에 보여 줄 줄: 그 날짜에 이미 저장된 선별이 있는 회원(정산이 끝난 줄 포함). 나머지 회원은 '회원 추가'로 한 줄씩 넣는다 */
+export function savedRowIndexes(rows: { receiptId: number | null }[]): number[] {
+  return rows.flatMap((r, i) => (r.receiptId != null ? [i] : []));
+}
+
+export interface PickableMember { memberNo: number; name: string }
+
+/** 선택 칸·목록에 나오는 이름표(예: '12. 홍길동') */
+export const memberLabel = (m: PickableMember) => `${m.memberNo}. ${m.name}`;
+
+export type PickResult = { index: number } | { error: string };
+
+/**
+ * 입력한 글로 추가할 회원을 찾는다. '12. 홍길동'·'12'(번호)·'홍길동'(이름)·'홍길'(이름 일부) 순서로 본다.
+ * @param rows 전체 회원  @param shown 이미 입력 줄에 있는 회원의 위치(rows 기준)
+ * 이미 줄에 있는 회원은 다시 넣지 않고, 후보가 여럿이면 고르게 한다.
+ */
+export function pickMember(text: string, rows: PickableMember[], shown: number[]): PickResult {
+  const t = text.trim();
+  if (!t) return { error: '추가할 회원의 번호나 이름을 입력해 주세요' };
+  const all = rows.map((m, index) => ({ index, label: memberLabel(m), no: m.memberNo, name: m.name }));
+  const tiers: ((x: (typeof all)[number]) => boolean)[] = [
+    x => x.label === t,
+    ...(/^\d+$/.test(t) ? [(x: (typeof all)[number]) => x.no === Number(t)] : []),
+    x => x.name === t,
+    x => x.name.includes(t),
+  ];
+  for (const hit of tiers) {
+    const found = all.filter(hit);
+    if (found.length === 0) continue;
+    const free = found.filter(x => !shown.includes(x.index));
+    if (free.length === 1) return { index: free[0].index };
+    if (free.length > 1) return { error: `'${t}'에 해당하는 회원이 여럿입니다(${free.slice(0, 4).map(x => x.label).join(', ')}${free.length > 4 ? ' …' : ''}). 번호와 함께 정확히 입력하거나 목록에서 골라 주세요` };
+    return { error: `${found[0].label} 님은 이미 입력 줄에 있습니다` };
+  }
+  return { error: `'${t}'에 해당하는 회원을 찾을 수 없습니다` };
+}

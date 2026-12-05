@@ -21,6 +21,7 @@ export interface GridRowDef {
   label: string;
   locked?: boolean;      // 정산 완료 → 수정 불가
   badge?: string;
+  removable?: boolean;   // 줄 머리의 ×(이 줄 빼기)를 보인다. onRemoveRow 와 함께 쓴다
 }
 
 /** 오기입이 의심되는 칸의 표시. acked 는 이미 확인했다고 넘어간 칸(연하게 표시) */
@@ -38,6 +39,8 @@ interface Props {
   maxValue?: number;                        // 한 칸의 최대값. 넘게 입력하면 받지 않고 안내
   onNotice?: (message: string) => void;     // 입력·붙여넣기 결과 안내
   jumpTo?: { r: number; c: number; n: number };   // n 이 바뀔 때마다 그 칸으로 이동
+  onRemoveRow?: (r: number) => void;        // 줄 머리의 ×를 눌렀을 때(removable 인 줄만)
+  emptyText?: string;                       // 줄이 하나도 없을 때 표 안에 보여 줄 안내
 }
 
 type Pos = { r: number; c: number };
@@ -47,7 +50,7 @@ const ROW_HEAD_W = 150, COL_W = 80, TOTAL_W = 90;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalLabel = '합계', flags, marks, maxValue, onNotice, jumpTo }: Props) {
+export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalLabel = '합계', flags, marks, maxValue, onNotice, jumpTo, onRemoveRow, emptyText }: Props) {
   const [active, setActive] = useState<Pos>({ r: 0, c: 0 });
   const [anchor, setAnchor] = useState<Pos>({ r: 0, c: 0 });
   const [editing, setEditing] = useState<string | null>(null);   // 편집 중인 텍스트
@@ -114,6 +117,7 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (nR === 0) return;   // 줄이 없으면 할 일이 없다
     if (editing !== null) {
       if (e.key === 'Enter') { e.preventDefault(); finishEdit(e.shiftKey ? -1 : 1, 0); }
       else if (e.key === 'Tab') { e.preventDefault(); finishEdit(0, e.shiftKey ? -1 : 1); }
@@ -158,7 +162,7 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
   };
 
   const onCopy = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (editing !== null) return;
+    if (editing !== null || nR === 0) return;
     const lines: string[] = [];
     for (let r = range.r1; r <= range.r2; r++) {
       const cells: string[] = [];
@@ -170,7 +174,7 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
   };
 
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (editing !== null) return;
+    if (editing !== null || nR === 0) return;
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '');
     const grid = text.split('\n').map(l => l.split('\t'));
@@ -229,6 +233,10 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
             <tr key={row.key} className={row.locked ? 'locked' : undefined}>
               <th className="rowhead" title={row.locked ? '정산 완료 — 재정산으로 수정' : undefined}>
                 {row.label}{row.badge && <span className="badge">{row.badge}</span>}
+                {row.removable && onRemoveRow && (
+                  <button type="button" className="rowdel" aria-label={`${row.label} 줄 빼기`} title="이 회원을 이 날짜 입력에서 뺍니다"
+                    onMouseDown={e => e.stopPropagation()} onClick={() => onRemoveRow(r)}>×</button>
+                )}
               </th>
               {columns.map((col, c) => {
                 const isActive = active.r === r && active.c === c;
@@ -272,6 +280,9 @@ export function ExcelGrid({ columns, rows, values, onChange, rowTotal, rowTotalL
             </tr>
           ))}
         </tbody>
+        {rows.length === 0 && emptyText && (
+          <tbody><tr><td colSpan={columns.length + 2} className="grid-empty">{emptyText}</td></tr></tbody>
+        )}
         <tfoot>
           <tr>
             <th className="rowhead">합계</th>

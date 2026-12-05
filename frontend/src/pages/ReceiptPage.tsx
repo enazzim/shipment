@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Api } from '../api/client';
-import type { ReceiptDay, ReceiptGrid } from '../domain/types';
+import type { ReceiptGrid } from '../domain/types';
 import { ExcelGrid } from '../components/ExcelGrid';
 import type { CellFlag, GridColumn } from '../components/ExcelGrid';
 import { addDays, localToday as today } from '../domain/date';
 import { errorMessage } from '../domain/member';
-import { DEFAULT_CHECK, MAX_MEMO, autoPacking, convertedBoxes, findSuspects, type CheckRules, type Suspect } from '../domain/receipt';
+import { DEFAULT_CHECK, MAX_MEMO, autoPacking, convertedBoxes, findSuspects, memberLabel, pickMember, savedRowIndexes, type CheckRules, type Suspect } from '../domain/receipt';
 import { won } from '../domain/settlement';
 
 const PACK = '__PACK__';
@@ -30,8 +30,9 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   const [acks, setAcks] = useState<Set<string>>(new Set());      // 확인하고 넘어간 의심 칸
   const [jump, setJump] = useState<{ r: number; c: number; n: number } | undefined>();
   const jumpCount = useRef(0);
-  const [days, setDays] = useState<ReceiptDay[]>([]);
-  const [daysVersion, setDaysVersion] = useState(0);
+  const [visible, setVisible] = useState<number[]>([]);      // 입력 줄로 보이는 회원(grid.rows 의 위치, 줄 순서). 그날 선별을 가져온 회원만 보인다
+  const [pick, setPick] = useState('');                       // '회원 추가' 칸에 적은 글
+  const addRef = useRef<HTMLInputElement>(null);
   const [rules, setRules] = useState<CheckRules>(DEFAULT_CHECK);   // 이상값 기준(기준정보에서 바꾼다)
   useEffect(() => { api.receiptCheck().then(setRules).catch(() => { /* 못 불러오면 기본 기준으로 */ }); }, [api]);
 
@@ -40,17 +41,12 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     setGrid(g);
     setValues(g.rows.map(r => [...g.outlets.map(o => r.qty[o.code] ?? 0), r.packingBoxes]));
     setMemos(g.rows.map(r => r.memo ?? ''));
+    setVisible(savedRowIndexes(g.rows));   // 그 날짜에 이미 저장된 회원만 줄로 보인다. 나머지는 '회원 추가'로 넣는다
+    setPick('');
     setDirty(false);
     setErr('');
   }, [api, date]);
   useEffect(() => { load().catch(e => setErr(errorMessage(e))); }, [load]);
-
-  // 최근 14일 입력 현황
-  useEffect(() => {
-    let alive = true;
-    api.receiptSummary(addDays(today(), -13), today()).then(d => { if (alive) setDays(d); }).catch(() => { /* 현황은 없어도 입력할 수 있다 */ });
-    return () => { alive = false; };
-  }, [api, daysVersion]);
 
   // 저장하지 않은 변경 보호: 탭 이동(App)·창 닫기
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
@@ -82,10 +78,11 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
     prevDates: grid.rows.map(r => r.prevDate),
     locked: grid.rows.map(r => r.status === 'SETTLED'),
   }, rules).filter(sp => {
+    if (!visible.includes(sp.r)) return false;    // 줄에서 뺀 회원은 보지 않는다
     // 박스비 박스 수가 공판장 출하 수로 자동 입력된 값이면 수량 쪽에서 이미 강조되므로 따로 강조하지 않는다
     const bpu = grid.outlets.map(o => (o.group === 'MARKET_GRADE' ? o.boxesPerUnit : 0));
     return !(sp.c === bpu.length && sp.value === convertedBoxes(values[sp.r], bpu));
-  }) : [], [grid, values, rules]);
+  }) : [], [grid, values, rules, visible]);
   // 박스비 박스 수(종이박스 칸)를 자동값(공판장 합계)과 다르게 직접 고친 행에 '수정됨' 표시
   const marks: (string | undefined)[][] = useMemo(() => {
     if (!grid) return [];
@@ -132,7 +129,6 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
       setDirty(false);
       const n = values.filter(row => row.some(v => v > 0)).length;
       setMsg(`${n}명의 선별을 저장했습니다 (${new Date().toLocaleTimeString('ko-KR')})${g.notices?.length ? ' ' + g.notices.join(' ') : ''}`);
-      setDaysVersion(v => v + 1);
     } catch (e) {
       setErr(errorMessage(e)); setMsg('');
     } finally {
@@ -143,6 +139,7 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+      if (e.altKey && e.key.toLowerCase() === 'm') { e.preventDefault(); addRef.current?.focus(); addRef.current?.select(); }   // 다음 회원을 추가하러 간다
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -158,26 +155,50 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
   const enteredMembers = values.filter(row => row.some(v => v > 0)).length;
   const totalBoxes = values.reduce((s, row) => s + rowTotal(row), 0);
   const future = date > today();
+  const candidates = grid.rows.map((_, i) => i).filter(i => !visible.includes(i));   // 아직 줄에 없는 회원
+
+  const addMember = () => {
+    const r = pickMember(pick, grid.rows, visible);
+    if ('error' in r) { setErr(r.error); return; }
+    setErr(''); setMsg('');
+    setVisible(v => [...v, r.index]);
+    setPick('');
+    jumpCount.current += 1;
+    setJump({ r: r.index, c: 0, n: jumpCount.current });   // 새 줄의 첫 칸으로 바로 가서 수량을 친다
+  };
+
+  const removeRow = (shown: number) => {
+    const i = visible[shown], row = grid.rows[i];
+    const hasData = values[i].some(v => v > 0) || !!memos[i];
+    if (hasData || row.receiptId != null) {
+      if (!window.confirm(`${row.name} 님의 ${date} 선별 입력을 뺄까요?\n저장하면 이 날짜의 입력이 지워집니다.`)) return;
+      setDirty(true);
+    }
+    setValues(vs => vs.map((r, k) => (k === i ? r.map(() => 0) : r)));
+    setMemos(ms => ms.map((m, k) => (k === i ? '' : m)));
+    setVisible(v => v.filter(x => x !== i));
+  };
 
   return (
     <section>
       <div className="toolbar">
+        <button aria-label="전날" onClick={() => goTo(addDays(date, -1))}>◀</button>
         <label>선별일 <input type="date" value={date} onChange={e => e.target.value && goTo(e.target.value)} /></label>
+        <button aria-label="다음 날" onClick={() => goTo(addDays(date, 1))}>▶</button>
         <button onClick={() => goTo(today())} disabled={date === today()}>오늘</button>
         <button className="primary" onClick={save} disabled={!dirty || saving}>{saving ? '저장 중…' : '저장 (Ctrl+S)'}</button>
         {dirty && <span className="bad">저장하지 않은 변경이 있습니다</span>}
         {future && <span className="bad" role="alert">오늘({today()})보다 뒤의 날짜입니다. 선별일을 확인해 주세요</span>}
       </div>
 
-      <div className="daystrip" aria-label="최근 입력 현황">
-        <span className="msg">최근 14일 선별 입력:</span>
-        {days.length === 0 && <span className="msg">아직 없습니다</span>}
-        {days.slice(0, 10).map(d => (
-          <button key={d.date} className={d.date === date ? 'on' : undefined} onClick={() => goTo(d.date)}
-            title={`${d.date}: ${d.members}명, 환산 ${won(d.boxes)}박스${d.settledMembers ? `, 정산 ${d.settledMembers}명` : ''}`}>
-            {d.date.slice(5)} · {d.members}명 · {won(d.boxes)}박스{d.members === d.settledMembers ? ' ✔' : ''}
-          </button>
-        ))}
+      <div className="toolbar addbar">
+        <label>회원 추가
+          <input ref={addRef} list="receipt-members" aria-label="추가할 회원" placeholder="번호나 이름" value={pick} autoComplete="off"
+            onChange={e => { setPick(e.target.value); setErr(''); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMember(); } }} />
+        </label>
+        <datalist id="receipt-members">{candidates.map(i => <option key={grid.rows[i].memberId} value={memberLabel(grid.rows[i])} />)}</datalist>
+        <button onClick={addMember} disabled={!pick.trim()}>+ 추가</button>
+        <span className="msg">이날 선별을 가져온 회원만 한 줄씩 추가합니다. 수량을 치고 나서 다음 회원은 Alt+M 으로 이 칸에 돌아와 추가하세요.</span>
       </div>
 
       <p className="summary" role="status">
@@ -206,17 +227,23 @@ export function ReceiptPage({ api, onDirtyChange }: Props) {
         {' '}{won(rules.absLimit)}을 넘을 때. 막지는 않고 저장할 때 한 번 더 물어봅니다. (기준은 기준정보 &gt; 선별 이상값에서 바꿉니다)</p>
       <ExcelGrid
         columns={columns}
-        rows={grid.rows.map(r => ({ key: String(r.memberId), label: `${r.memberNo}. ${r.name}`,
-          locked: r.status === 'SETTLED', badge: r.status === 'SETTLED' ? '정산' : undefined }))}
-        values={values}
-        onChange={v => { setValues(autoPacking(values, v, marketWeights)); setDirty(true); }}
+        rows={visible.map(i => { const r = grid.rows[i]; return { key: String(r.memberId), label: memberLabel(r),
+          locked: r.status === 'SETTLED', badge: r.status === 'SETTLED' ? '정산' : undefined, removable: r.status !== 'SETTLED' }; })}
+        values={visible.map(i => values[i])}
+        onChange={v => {
+          const shown = autoPacking(visible.map(i => values[i]), v, marketWeights);
+          setValues(vs => vs.map((row, i) => { const k = visible.indexOf(i); return k >= 0 ? shown[k] : row; }));
+          setDirty(true);
+        }}
+        onRemoveRow={removeRow}
+        emptyText="이 날짜에 입력한 회원이 없습니다. 위의 ‘회원 추가’에서 선별을 가져온 회원을 한 줄씩 넣어 주세요."
         rowTotal={rowTotal}
         rowTotalLabel="환산 박스"
-        flags={flags}
-        marks={marks}
+        flags={visible.map(i => flags[i])}
+        marks={visible.map(i => marks[i])}
         maxValue={rules.maxQty}
         onNotice={m => setMsg(m)}
-        jumpTo={jump}
+        jumpTo={jump && visible.includes(jump.r) ? { ...jump, r: visible.indexOf(jump.r) } : undefined}
       />
 
       <div className="rawcheck">
