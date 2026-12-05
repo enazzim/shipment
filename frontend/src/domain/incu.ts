@@ -9,12 +9,13 @@ export const MAX_FUTURE_DAYS = 30;
 
 export interface IncuItem {
   id: number; supplier: string; name: string; perforation: string | null; sheetsPerBox: number; expectedBoxes: number; active: boolean;
-  purchasePrice: number | null; salePrice: number | null; priceFrom: string | null; stock: number;
+  purchasePrice: number | null; priceFrom: string | null; stock: number;
   lastCountDate: string | null; lastCountDiff: number | null;
 }
 export interface ItemInput { supplier: string; name: string; perforation: string | null; sheetsPerBox: number; expectedBoxes: number; active: boolean }
-export interface IncuPrice { id: number; itemId: number; purchasePrice: number; salePrice: number; effectiveFrom: string }
-export interface PriceInput { itemId: number; purchasePrice: number; salePrice: number; effectiveFrom: string }
+/** 매입 단가 이력. 회원 출고 금액은 출고일에 적용되는 매입 단가로 계산한다(판매 단가 없음, v1.7) */
+export interface IncuPrice { id: number; itemId: number; purchasePrice: number; effectiveFrom: string }
+export interface PriceInput { itemId: number; purchasePrice: number; effectiveFrom: string }
 export interface Purchase { id: number; itemId: number; itemName: string; supplier: string; inDate: string; qty: number; unitPrice: number; amount: number; memo: string | null }
 export interface PurchaseInput { itemId: number; inDate: string; qty: number; unitPrice: number | null; memo: string }
 export interface Payment { id: number; supplier: string; payDate: string; amount: number; memo: string | null }
@@ -25,7 +26,8 @@ export interface Issue {
   /** 정산에서 공제한 인큐 장수 / 이 출고분의 전체 장수(박스 × 매수) */
   deductedSheets: number; totalSheets: number;
 }
-export interface IssueInput { itemId: number; memberId: number; issueDate: string; qty: number; unitPrice: number | null; paidDirect: boolean }
+/** 출고는 회원·수량만 받는다. 금액은 출고일의 매입 단가로 자동 계산한다 */
+export interface IssueInput { itemId: number; memberId: number; issueDate: string; qty: number; paidDirect: boolean }
 export interface Stocktake { id: number; itemId: number; itemName: string; countDate: string; bookQty: number; actualQty: number; diff: number; memo: string | null }
 export interface StocktakeInput { itemId: number; countDate: string; actualQty: number; memo: string }
 export interface Receivable { memberId: number; memberNo: number; memberName: string; withdrawn: boolean; count: number; amount: number }
@@ -141,7 +143,7 @@ export class IncuStore {
   private view(id: number): IncuItem {
     const it = this.itemOf(id), pr = this.priceAt(id, this.today());
     const last = this.takes.filter(t => t.itemId === id).sort((a, b) => b.countDate.localeCompare(a.countDate) || b.id - a.id)[0];
-    return { ...it, purchasePrice: pr?.purchasePrice ?? null, salePrice: pr?.salePrice ?? null, priceFrom: pr?.effectiveFrom ?? null, stock: this.stock(id),
+    return { ...it, purchasePrice: pr?.purchasePrice ?? null, priceFrom: pr?.effectiveFrom ?? null, stock: this.stock(id),
       lastCountDate: last?.countDate ?? null, lastCountDiff: last ? last.actualQty - last.bookQty : null };
   }
 
@@ -180,20 +182,20 @@ export class IncuStore {
 
   addPrice(input: PriceInput): number {
     this.itemOf(input.itemId);
-    const purchase = checkPrice(input.purchasePrice, '매입 단가'), sale = checkPrice(input.salePrice, '판매 단가');
+    const purchase = checkPrice(input.purchasePrice, '매입 단가');
     const from = checkDate(input.effectiveFrom, this.today(), '적용 시작일');
     const same = this.prices.find(p => p.itemId === input.itemId && p.effectiveFrom === from);
-    if (same) { same.purchasePrice = purchase; same.salePrice = sale; return same.id; }
+    if (same) { same.purchasePrice = purchase; return same.id; }
     const id = this.seq.price++;
-    this.prices.push({ id, itemId: input.itemId, purchasePrice: purchase, salePrice: sale, effectiveFrom: from });
+    this.prices.push({ id, itemId: input.itemId, purchasePrice: purchase, effectiveFrom: from });
     return id;
   }
 
-  private unitOrDefault(given: number | null | undefined, itemId: number, date: string, purchase: boolean, what: string): number {
-    if (given != null) return checkPrice(given, what);
+  /** 그날 적용되는 매입 단가. 회원 출고 금액은 이 단가로 계산한다 */
+  private purchasePriceAt(itemId: number, date: string): number {
     const p = this.priceAt(itemId, date);
-    if (!p) throw new Error(`${what}이(가) 등록되지 않았습니다. 단가를 먼저 등록하거나 직접 입력해 주세요(${date} 기준)`);
-    return purchase ? p.purchasePrice : p.salePrice;
+    if (!p) throw new Error(`매입 단가가 등록되지 않았습니다. 매입 입고를 먼저 기록하거나 매입 단가를 등록해 주세요(${date} 기준)`);
+    return p.purchasePrice;
   }
 
   listPurchases(from?: string, to?: string): Purchase[] {
@@ -205,10 +207,12 @@ export class IncuStore {
   addPurchase(input: PurchaseInput): number {
     const it = this.activeItem(input.itemId);
     const date = checkDate(input.inDate, this.today(), '입고일'), qty = checkQty(input.qty, true);
-    const unit = this.unitOrDefault(input.unitPrice, it.id, date, true, '매입 단가');
+    const unit = input.unitPrice != null ? checkPrice(input.unitPrice, '매입 단가') : this.purchasePriceAt(it.id, date);
     checkStock(this.stock(it.id) + qty, it.name);
     const id = this.seq.purchase++;
     this.purchases.push({ id, itemId: it.id, inDate: date, qty, unitPrice: unit, amount: amountOf(qty, unit), memo: checkMemo(input.memo) });
+    // 입고 때 적은 매입 단가가 그날 적용 중인 단가와 다르면 새 매입 단가로 등록해 다음 출고부터 쓴다(반품은 제외)
+    if (qty > 0 && this.priceAt(it.id, date)?.purchasePrice !== unit) this.addPrice({ itemId: it.id, purchasePrice: unit, effectiveFrom: date });
     return id;
   }
 
@@ -261,7 +265,7 @@ export class IncuStore {
     if (!m) throw new Error(`회원을 찾을 수 없습니다: ${input.memberId}`);
     if (m.status !== 'ACTIVE') throw new Error('탈퇴한 회원에게는 출고할 수 없습니다');
     const date = checkDate(input.issueDate, this.today(), '출고일'), qty = checkQty(input.qty, false);
-    const unit = this.unitOrDefault(input.unitPrice, it.id, date, false, '판매 단가');
+    const unit = this.purchasePriceAt(it.id, date);
     checkStock(this.stock(it.id) - qty, it.name);
     const id = this.seq.issue++;
     this.issues.push({ id, itemId: it.id, memberId: m.id, issueDate: date, qty, unitPrice: unit, amount: amountOf(qty, unit), paidDirect: !!input.paidDirect, settlementId: null });

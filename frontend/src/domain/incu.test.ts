@@ -9,16 +9,16 @@ const MEMBERS = [
 ];
 const TODAY = '2026-11-22';
 const store = () => new IncuStore(() => MEMBERS, () => TODAY);
-/** 청우 3타공(id 3): 11-01부터 매입 30,000·판매 35,000, 11-20부터 판매 38,000 */
+/** 청우 3타공(id 3): 11-01부터 매입 30,000, 11-20부터 31,000(회원 출고 금액은 출고일의 매입 단가) */
 const stocked = () => {
   const s = store();
-  s.addPrice({ itemId: 3, purchasePrice: 30000, salePrice: 35000, effectiveFrom: '2026-11-01' });
-  s.addPrice({ itemId: 3, purchasePrice: 31000, salePrice: 38000, effectiveFrom: '2026-11-20' });
+  s.addPrice({ itemId: 3, purchasePrice: 30000, effectiveFrom: '2026-11-01' });
+  s.addPrice({ itemId: 3, purchasePrice: 31000, effectiveFrom: '2026-11-20' });
   s.addPurchase({ itemId: 3, inDate: '2026-11-05', qty: 10, unitPrice: null, memo: '' });
   return s;
 };
-const issue = (s: IncuStore, memberId: number, date: string, qty: number, unitPrice: number | null = null) =>
-  s.addIssue({ itemId: 3, memberId, issueDate: date, qty, unitPrice, paidDirect: false });
+const issue = (s: IncuStore, memberId: number, date: string, qty: number) =>
+  s.addIssue({ itemId: 3, memberId, issueDate: date, qty, paidDirect: false });
 
 describe('검증(서버 IncuRules 와 같음)', () => {
   it('수량', () => {
@@ -45,18 +45,36 @@ describe('단가·매입·출고', () => {
   it('단가가 없으면 단가를 비운 입력은 거부', () => {
     expect(msg(() => store().addPurchase({ itemId: 3, inDate: '2026-11-05', qty: 1, unitPrice: null, memo: '' }))).toContain('등록되지 않았습니다');
   });
-  it('다음 출고부터 새 단가: 11-10 은 35,000, 11-21 은 38,000', () => {
+  it('다음 출고부터 새 단가: 11-10 은 매입 30,000, 11-21 은 31,000(판매 단가 없음)', () => {
     const s = stocked();
     issue(s, 1, '2026-11-10', 3); issue(s, 1, '2026-11-21', 2);
     const l = s.listIssues(1);
-    expect(l.find(x => x.issueDate === '2026-11-10')!.amount).toBe(105000);
-    expect(l.find(x => x.issueDate === '2026-11-21')!.amount).toBe(76000);
+    expect(l.find(x => x.issueDate === '2026-11-10')!.amount).toBe(90000);
+    expect(l.find(x => x.issueDate === '2026-11-21')!.amount).toBe(62000);
   });
   it('같은 날 단가를 다시 등록하면 덮어쓴다', () => {
     const s = stocked();
-    s.addPrice({ itemId: 3, purchasePrice: 1, salePrice: 2, effectiveFrom: '2026-11-20' });
+    s.addPrice({ itemId: 3, purchasePrice: 2, effectiveFrom: '2026-11-20' });
     expect(s.listPrices(3).length).toBe(2);
-    expect(s.listPrices(3)[0].salePrice).toBe(2);
+    expect(s.listPrices(3)[0].purchasePrice).toBe(2);
+  });
+  it('매입 입고에 적은 단가가 다르면 새 매입 단가가 되어 다음 출고부터 쓰인다(반품·같은 단가는 등록하지 않음)', () => {
+    const s = store();
+    s.addPurchase({ itemId: 3, inDate: '2026-11-05', qty: 10, unitPrice: 28000, memo: '' });   // 단가를 처음 적으면 그대로 매입 단가가 된다
+    expect(s.listPrices(3).map(p => [p.effectiveFrom, p.purchasePrice])).toEqual([['2026-11-05', 28000]]);
+    s.addPurchase({ itemId: 3, inDate: '2026-11-06', qty: 5, unitPrice: 28000, memo: '' });    // 같은 단가는 새로 등록하지 않는다
+    s.addPurchase({ itemId: 3, inDate: '2026-11-07', qty: -1, unitPrice: 20000, memo: '불량' });   // 반품은 단가를 바꾸지 않는다
+    expect(s.listPrices(3).length).toBe(1);
+    s.addPurchase({ itemId: 3, inDate: '2026-11-10', qty: 5, unitPrice: 29000, memo: '' });    // 오른 단가
+    issue(s, 1, '2026-11-09', 1); issue(s, 1, '2026-11-12', 1);
+    const l = s.listIssues(1);
+    expect(l.find(x => x.issueDate === '2026-11-09')!.amount).toBe(28000);
+    expect(l.find(x => x.issueDate === '2026-11-12')!.amount).toBe(29000);
+  });
+  it('매입 단가가 적용되기 전 날짜로는 출고할 수 없다', () => {
+    const s = store();
+    s.addPurchase({ itemId: 3, inDate: '2026-11-05', qty: 10, unitPrice: 28000, memo: '' });
+    expect(msg(() => issue(s, 1, '2026-11-01', 1))).toContain('매입 단가가 등록되지 않았습니다');
   });
   it('재고 = 매입 − 출고, 모자라면 거부, 반품(음수 매입)은 재고·미지급금을 줄임', () => {
     const s = stocked();
@@ -86,19 +104,19 @@ describe('단가·매입·출고', () => {
 describe('미수금·미지급금·정산 연동', () => {
   it('미수금은 직접 납부·차감 건을 뺀 합', () => {
     const s = stocked();
-    const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-21', 2); issue(s, 2, '2026-11-21', 1, 36000);
-    expect(s.overview().receivableTotal).toBe(105000 + 76000 + 36000);
+    const a = issue(s, 1, '2026-11-10', 3), b = issue(s, 1, '2026-11-21', 2); issue(s, 2, '2026-11-21', 1);
+    expect(s.overview().receivableTotal).toBe(90000 + 62000 + 31000);
     s.setPaidDirect(a, true);
-    expect(s.unpaidFor(1)).toBe(76000);
+    expect(s.unpaidFor(1)).toBe(62000);
     s.setPaidDirect(a, false);
     s.addDeductions(9, [{ issueId: a, sheets: 6000 }]);   // 3박스(12,000장) 중 절반만 공제
-    expect(s.unpaidFor(1)).toBe(52500 + 76000);
+    expect(s.unpaidFor(1)).toBe(45000 + 62000);
     s.addDeductions(9, [{ issueId: a, sheets: 6000 }, { issueId: b, sheets: 8000 }]);
     expect(s.unpaidFor(1)).toBe(0);
     expect(msg(() => s.deleteIssue(a))).toContain('정산');
     expect(msg(() => s.setPaidDirect(a, true))).toContain('정산');
     s.release(9);
-    expect(s.unpaidFor(1)).toBe(181000);
+    expect(s.unpaidFor(1)).toBe(152000);
   });
   it('공제 잔량: 먼저 가져간 순서, 일부만 공제했으면 그만큼 남고 재정산 미리보기는 그 정산이 공제한 장수도 포함', () => {
     const s = stocked();

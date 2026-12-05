@@ -60,13 +60,13 @@ function StatusTab({ ov }: { ov: IncuOverview }) {
       <div className="toolbar no-print"><button onClick={() => window.print()}>인쇄</button></div>
       <h2>품목별 재고</h2>
       <table className="form" aria-label="품목별 재고">
-        <thead><tr><th>품목</th><th>한 단위</th><th>예상 박스</th><th>현재 판매 단가</th><th>장부 재고</th><th>최근 실사</th></tr></thead>
+        <thead><tr><th>품목</th><th>한 단위</th><th>예상 박스</th><th>현재 매입 단가</th><th>장부 재고</th><th>최근 실사</th></tr></thead>
         <tbody>
           {ov.items.map(i => (
             <tr key={i.id} className={i.active ? undefined : 'inactive'}>
               <th>{i.name}{i.active ? '' : ' (사용 안 함)'}</th>
               <td className="num">{won(i.sheetsPerBox)}매</td><td className="num">{won(i.expectedBoxes)}</td>
-              <td className="num">{i.salePrice == null ? <span className="bad">단가 없음</span> : won(i.salePrice)}</td>
+              <td className="num">{i.purchasePrice == null ? <span className="bad">단가 없음</span> : won(i.purchasePrice)}</td>
               <td className="num"><b>{won(i.stock)}</b></td>
               <td>{i.lastCountDate ? <>{i.lastCountDate} <span className={i.lastCountDiff ? 'bad' : undefined}>(차이 {signed(i.lastCountDiff ?? 0)})</span></> : '기록 없음'}</td>
             </tr>
@@ -102,7 +102,6 @@ function IssueTab({ api, members, items, version, run }: { api: Api; members: Me
   const [itemId, setItemId] = useState<number | ''>('');
   const [date, setDate] = useState(localToday());
   const [qty, setQty] = useState('');
-  const [price, setPrice] = useState('');
   const [direct, setDirect] = useState(false);
   const [filter, setFilter] = useState<number | ''>('');
   const [rows, setRows] = useState<Issue[]>([]);
@@ -112,9 +111,9 @@ function IssueTab({ api, members, items, version, run }: { api: Api; members: Me
 
   const submit = async () => {
     if (memberId === '' || itemId === '') return;
-    if (await run(() => api.incuAddIssue({ itemId, memberId, issueDate: date, qty: num(qty) ?? 0, unitPrice: num(price), paidDirect: direct }), '출고를 등록했습니다')) { setQty(''); setPrice(''); setDirect(false); }
+    if (await run(() => api.incuAddIssue({ itemId, memberId, issueDate: date, qty: num(qty) ?? 0, paidDirect: direct }), '출고를 등록했습니다')) { setQty(''); setDirect(false); }
   };
-  const total = (num(qty) ?? 0) * (num(price) ?? item?.salePrice ?? 0);
+  const total = (num(qty) ?? 0) * (item?.purchasePrice ?? 0);   // 금액 = 수량 × 매입 단가(서버가 출고일 기준으로 다시 계산한다)
 
   return (
     <div>
@@ -125,16 +124,15 @@ function IssueTab({ api, members, items, version, run }: { api: Api; members: Me
           {items.map(i => <option key={i.id} value={i.id}>{i.name} (재고 {won(i.stock)})</option>)}</select></label>
         <label>출고일 <input type="date" aria-label="출고일" value={date} onChange={e => setDate(e.target.value)} /></label>
         <label>수량 <input type="number" aria-label="출고 수량" min={1} value={qty} onChange={e => setQty(e.target.value)} style={{ width: '5rem' }} /></label>
-        <label>단가 <input type="number" aria-label="출고 단가" min={0} value={price} placeholder={item?.salePrice != null ? String(item.salePrice) : '단가 없음'} onChange={e => setPrice(e.target.value)} style={{ width: '7rem' }} /></label>
         <label className="check"><input type="checkbox" aria-label="직접 납부" checked={direct} onChange={e => setDirect(e.target.checked)} /> 직접 납부(공제 안 함)</label>
         <button className="primary" onClick={() => void submit()} disabled={memberId === '' || itemId === ''}>출고 등록</button>
       </div>
-      <p className="hint">단가를 비워 두면 출고일에 적용되는 판매 단가를 씁니다(단가를 바꿔도 이미 출고한 건은 그대로). 직접 입력하면 이 건만 그 단가로 합니다.{total > 0 && <> 이번 금액 <b>{won(total)}원</b></>}</p>
+      <p className="hint">출고 때는 회원과 수량만 적습니다. 회원이 낼 금액은 수량 × 출고일의 매입 단가로 자동 계산되고(차익 없음), 매입 단가가 바뀌어도 이미 출고한 건은 그대로입니다.{item?.purchasePrice == null && <b className="bad"> 이 품목은 매입 단가가 없어 출고할 수 없습니다. 매입 입고를 먼저 기록하세요.</b>}{total > 0 && <> 이번 금액 <b>{won(total)}원</b></>}</p>
 
       <div className="toolbar"><label>조회 회원 <select aria-label="출고 조회 회원" value={filter} onChange={e => setFilter(e.target.value === '' ? '' : Number(e.target.value))}>
         <option value="">전체</option>{members.map(m => <option key={m.id} value={m.id}>{m.memberNo}. {m.name}</option>)}</select></label></div>
       <table className="form" aria-label="출고 내역">
-        <thead><tr><th>출고일</th><th>회원</th><th>품목</th><th>수량</th><th>단가</th><th>금액</th><th>상태</th><th /></tr></thead>
+        <thead><tr><th>출고일</th><th>회원</th><th>품목</th><th>수량</th><th>매입 단가</th><th>금액</th><th>상태</th><th /></tr></thead>
         <tbody>
           {rows.map(r => (
             <tr key={r.id}>
@@ -224,7 +222,6 @@ function PurchaseTab({ api, items, suppliers, version, run }: { api: Api; items:
 function ItemTab({ api, items, run }: { api: Api; items: IncuItem[]; run: Run }) {
   const [priceItem, setPriceItem] = useState<number | ''>('');
   const [purchase, setPurchase] = useState('');
-  const [sale, setSale] = useState('');
   const [from, setFrom] = useState(localToday());
   const [history, setHistory] = useState<IncuPrice[]>([]);
   const blank = { supplier: '', name: '', perforation: '', sheetsPerBox: '', expectedBoxes: '', active: true };
@@ -244,12 +241,12 @@ function ItemTab({ api, items, run }: { api: Api; items: IncuItem[]; run: Run })
     <div>
       <h2>품목 · 현재 단가</h2>
       <table className="form" aria-label="품목 및 단가">
-        <thead><tr><th>품목</th><th>업체</th><th>한 단위</th><th>예상 박스</th><th>매입 단가</th><th>판매 단가</th><th>적용일</th><th>재고</th><th /></tr></thead>
+        <thead><tr><th>품목</th><th>업체</th><th>한 단위</th><th>예상 박스</th><th>매입 단가</th><th>적용일</th><th>재고</th><th /></tr></thead>
         <tbody>
           {items.map(i => (
             <tr key={i.id} className={i.active ? undefined : 'inactive'}>
               <th>{i.name}{i.active ? '' : ' (사용 안 함)'}</th><td>{i.supplier}</td><td className="num">{won(i.sheetsPerBox)}매</td><td className="num">{won(i.expectedBoxes)}</td>
-              <td className="num">{i.purchasePrice == null ? '' : won(i.purchasePrice)}</td><td className="num">{i.salePrice == null ? '' : won(i.salePrice)}</td><td>{i.priceFrom ?? ''}</td><td className="num">{won(i.stock)}</td>
+              <td className="num">{i.purchasePrice == null ? '' : won(i.purchasePrice)}</td><td>{i.priceFrom ?? ''}</td><td className="num">{won(i.stock)}</td>
               <td><button aria-label={`${i.name} 수정`} onClick={() => { setEditing(i.id); setDraft({ supplier: i.supplier, name: i.name, perforation: i.perforation ?? '', sheetsPerBox: String(i.sheetsPerBox), expectedBoxes: String(i.expectedBoxes), active: i.active }); }}>수정</button></td>
             </tr>
           ))}
@@ -270,19 +267,18 @@ function ItemTab({ api, items, run }: { api: Api; items: IncuItem[]; run: Run })
       </div>
       <p className="hint">예상 박스는 인큐 한 단위로 수확해 낼 애호박 박스 수입니다(3,000매 = 150, 4,000매 = 200). 인큐 대비 출하 비교(F9)에 쓰입니다. 매입·출고가 있는 품목은 업체와 한 단위 매수를 바꿀 수 없습니다.</p>
 
-      <h3>단가 등록 <small>적용 시작일부터 새 단가, 이미 출고한 건은 그대로</small></h3>
+      <h3>매입 단가 등록 <small>적용 시작일부터 새 단가, 이미 출고한 건은 그대로 · 매입 입고에 적은 단가는 자동으로 등록됩니다</small></h3>
       <div className="toolbar">
         <label>품목 <select aria-label="단가 품목" value={priceItem} onChange={e => setPriceItem(Number(e.target.value))}>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
         <label>매입 단가 <input type="number" aria-label="단가 매입" min={0} value={purchase} onChange={e => setPurchase(e.target.value)} style={{ width: '7rem' }} /></label>
-        <label>판매 단가 <input type="number" aria-label="단가 판매" min={0} value={sale} onChange={e => setSale(e.target.value)} style={{ width: '7rem' }} /></label>
         <label>적용 시작일 <input type="date" aria-label="단가 적용일" value={from} onChange={e => setFrom(e.target.value)} /></label>
-        <button className="primary" disabled={priceItem === ''} onClick={() => { if (priceItem !== '') void run(() => api.incuAddPrice({ itemId: priceItem, purchasePrice: num(purchase) ?? -1, salePrice: num(sale) ?? -1, effectiveFrom: from }), '단가를 등록했습니다').then(ok => { if (ok) { setPurchase(''); setSale(''); } }); }}>단가 등록</button>
+        <button className="primary" disabled={priceItem === ''} onClick={() => { if (priceItem !== '') void run(() => api.incuAddPrice({ itemId: priceItem, purchasePrice: num(purchase) ?? -1, effectiveFrom: from }), '단가를 등록했습니다').then(ok => { if (ok) setPurchase(''); }); }}>단가 등록</button>
       </div>
       <table className="form" aria-label="단가 이력">
-        <thead><tr><th>적용 시작일</th><th>매입 단가</th><th>판매 단가</th></tr></thead>
+        <thead><tr><th>적용 시작일</th><th>매입 단가</th></tr></thead>
         <tbody>
-          {history.map(h => <tr key={h.id}><td>{h.effectiveFrom}</td><td className="num">{won(h.purchasePrice)}</td><td className="num">{won(h.salePrice)}</td></tr>)}
-          {!history.length && <tr><td colSpan={3} className="empty">등록된 단가가 없습니다</td></tr>}
+          {history.map(h => <tr key={h.id}><td>{h.effectiveFrom}</td><td className="num">{won(h.purchasePrice)}</td></tr>)}
+          {!history.length && <tr><td colSpan={2} className="empty">등록된 단가가 없습니다</td></tr>}
         </tbody>
       </table>
     </div>

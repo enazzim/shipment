@@ -33,7 +33,7 @@ public class IncuService {
     // ───────────────────────── 품목·단가 ─────────────────────────
 
     public record Item(long id, String supplier, String name, String perforation, int sheetsPerBox, int expectedBoxes, boolean active,
-                       Long purchasePrice, Long salePrice, LocalDate priceFrom, long stock,
+                       Long purchasePrice, LocalDate priceFrom, long stock,
                        LocalDate lastCountDate, Long lastCountDiff) {}
 
     public record ItemInput(String supplier, String name, String perforation, Integer sheetsPerBox, Integer expectedBoxes, Boolean active) {}
@@ -51,7 +51,7 @@ public class IncuService {
         var last = jdbc.sql("SELECT count_date, actual_qty - book_qty FROM stocktake WHERE item_id = :i ORDER BY count_date DESC, id DESC LIMIT 1")
                 .param("i", id).query((rs, n) -> new Object[]{rs.getDate(1).toLocalDate(), rs.getLong(2)}).optional().orElse(null);
         return new Item(id, (String) row[0], (String) row[1], (String) row[2], (Integer) row[3], (Integer) row[4], (Boolean) row[5],
-                price == null ? null : price.purchasePrice(), price == null ? null : price.salePrice(), price == null ? null : price.effectiveFrom(),
+                price == null ? null : price.purchasePrice(), price == null ? null : price.effectiveFrom(),
                 stock(id, FAR), last == null ? null : (LocalDate) last[0], last == null ? null : (Long) last[1]);
     }
 
@@ -113,23 +113,24 @@ public class IncuService {
         return m;
     }
 
-    public record Price(long id, long itemId, long purchasePrice, long salePrice, LocalDate effectiveFrom) {}
+    /** 매입 단가 이력. 회원 출고 금액은 출고일에 적용되는 이 매입 단가로 계산한다(판매 단가 없음, v1.7) */
+    public record Price(long id, long itemId, long purchasePrice, LocalDate effectiveFrom) {}
 
     public List<Price> prices(long itemId) {
-        return jdbc.sql("SELECT id, item_id, purchase_price, sale_price, effective_from FROM material_price WHERE item_id = :i ORDER BY effective_from DESC, id DESC")
-                .param("i", itemId).query((rs, n) -> new Price(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getDate(5).toLocalDate())).list();
+        return jdbc.sql("SELECT id, item_id, purchase_price, effective_from FROM material_price WHERE item_id = :i ORDER BY effective_from DESC, id DESC")
+                .param("i", itemId).query((rs, n) -> new Price(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getDate(4).toLocalDate())).list();
     }
 
     /** 그날 적용되는 단가(적용 시작일이 가장 늦은 것). 등록된 단가가 없으면 null */
     private Price priceAt(long itemId, LocalDate date) {
         return jdbc.sql("""
-                SELECT id, item_id, purchase_price, sale_price, effective_from FROM material_price
+                SELECT id, item_id, purchase_price, effective_from FROM material_price
                  WHERE item_id = :i AND effective_from <= :d ORDER BY effective_from DESC, id DESC LIMIT 1
                 """).param("i", itemId).param("d", date)
-                .query((rs, n) -> new Price(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getDate(5).toLocalDate())).optional().orElse(null);
+                .query((rs, n) -> new Price(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getDate(4).toLocalDate())).optional().orElse(null);
     }
 
-    public record PriceInput(Long itemId, Long purchasePrice, Long salePrice, LocalDate effectiveFrom) {}
+    public record PriceInput(Long itemId, Long purchasePrice, LocalDate effectiveFrom) {}
 
     /** 새 단가를 적용 시작일부터 등록한다. 이미 출고된 건은 그때의 단가 그대로 두고, 다음 출고부터 새 단가를 쓴다. */
     @Transactional
@@ -137,25 +138,24 @@ public class IncuService {
         if (in == null || in.itemId() == null) throw new IllegalArgumentException("품목을 선택해 주세요");
         item(in.itemId(), today);
         long purchase = IncuRules.checkPrice(in.purchasePrice(), "매입 단가");
-        long sale = IncuRules.checkPrice(in.salePrice(), "판매 단가");
         LocalDate from = IncuRules.checkDate(in.effectiveFrom(), today, "적용 시작일");
         var same = jdbc.sql("SELECT id FROM material_price WHERE item_id = :i AND effective_from = :d").param("i", in.itemId()).param("d", from).query(Long.class).optional();
         if (same.isPresent()) {
-            jdbc.sql("UPDATE material_price SET purchase_price = :p, sale_price = :s WHERE id = :id").param("p", purchase).param("s", sale).param("id", same.get()).update();
-            audit.record("MATERIAL_PRICE", same.get(), "UPDATE", null, priceMap(in.itemId(), purchase, sale, from));
+            jdbc.sql("UPDATE material_price SET purchase_price = :p WHERE id = :id").param("p", purchase).param("id", same.get()).update();
+            audit.record("MATERIAL_PRICE", same.get(), "UPDATE", null, priceMap(in.itemId(), purchase, from));
             return same.get();
         }
         var kh = new GeneratedKeyHolder();
-        jdbc.sql("INSERT INTO material_price (item_id, purchase_price, sale_price, effective_from) VALUES (:i, :p, :s, :d)")
-                .param("i", in.itemId()).param("p", purchase).param("s", sale).param("d", from).update(kh);
+        jdbc.sql("INSERT INTO material_price (item_id, purchase_price, effective_from) VALUES (:i, :p, :d)")
+                .param("i", in.itemId()).param("p", purchase).param("d", from).update(kh);
         long id = kh.getKey().longValue();
-        audit.record("MATERIAL_PRICE", id, "CREATE", null, priceMap(in.itemId(), purchase, sale, from));
+        audit.record("MATERIAL_PRICE", id, "CREATE", null, priceMap(in.itemId(), purchase, from));
         return id;
     }
 
-    private static Map<String, Object> priceMap(long itemId, long purchase, long sale, LocalDate from) {
+    private static Map<String, Object> priceMap(long itemId, long purchase, LocalDate from) {
         var m = new LinkedHashMap<String, Object>();
-        m.put("itemId", itemId); m.put("purchasePrice", purchase); m.put("salePrice", sale); m.put("effectiveFrom", from);
+        m.put("itemId", itemId); m.put("purchasePrice", purchase); m.put("effectiveFrom", from);
         return m;
     }
 
@@ -197,14 +197,17 @@ public class IncuService {
                         rs.getInt(6), rs.getLong(7), rs.getLong(8), rs.getString(9))).list();
     }
 
-    /** 매입 입고. 수량이 음수이면 불량 반품(재고와 미지급금이 줄어든다). 단가를 비우면 그날의 매입 단가를 쓴다. */
+    /**
+     * 매입 입고. 수량이 음수이면 불량 반품(재고와 미지급금이 줄어든다). 단가를 비우면 그날의 매입 단가를 쓴다.
+     * 입고 때 적은 매입 단가가 그날 적용 중인 단가와 다르면 그 단가를 새 매입 단가로 등록해 다음 출고부터 쓴다(반품은 제외).
+     */
     @Transactional
     public long addPurchase(PurchaseInput in, LocalDate today) {
         if (in == null || in.itemId() == null) throw new IllegalArgumentException("품목을 선택해 주세요");
         requireActiveItem(in.itemId());
         LocalDate date = IncuRules.checkDate(in.inDate(), today, "입고일");
         int qty = IncuRules.checkQty(in.qty(), true);
-        long unit = unitOrDefault(in.unitPrice(), in.itemId(), date, true, "매입 단가");
+        long unit = purchaseUnit(in.unitPrice(), in.itemId(), date);
         long amount = IncuRules.amount(qty, unit);
         IncuRules.checkStock(stock(in.itemId(), FAR) + qty, itemName(in.itemId()));
         var kh = new GeneratedKeyHolder();
@@ -212,6 +215,10 @@ public class IncuService {
                 .param("i", in.itemId()).param("d", date).param("q", qty).param("u", unit).param("a", amount).param("m", IncuRules.checkMemo(in.memo())).update(kh);
         long id = kh.getKey().longValue();
         audit.record("MATERIAL_PURCHASE", id, "CREATE", null, Map.of("itemId", in.itemId(), "inDate", date, "qty", qty, "unitPrice", unit, "amount", amount));
+        if (qty > 0) {
+            Price cur = priceAt(in.itemId(), date);
+            if (cur == null || cur.purchasePrice() != unit) addPrice(new PriceInput(in.itemId(), unit, date), today);
+        }
         return id;
     }
 
@@ -226,11 +233,17 @@ public class IncuService {
         audit.record("MATERIAL_PURCHASE", id, "DELETE", Map.of("itemId", itemId, "inDate", p[1], "qty", p[2], "unitPrice", p[3], "amount", p[4]), null);
     }
 
-    private long unitOrDefault(Long given, long itemId, LocalDate date, boolean purchase, String what) {
-        if (given != null) return IncuRules.checkPrice(given, what);
+    /** 매입 입고의 단가: 적었으면 그 값, 비었으면 그날의 매입 단가 */
+    private long purchaseUnit(Long given, long itemId, LocalDate date) {
+        if (given != null) return IncuRules.checkPrice(given, "매입 단가");
+        return purchasePriceAt(itemId, date);
+    }
+
+    /** 그날 적용되는 매입 단가. 회원 출고 금액은 이 단가로 계산한다 */
+    private long purchasePriceAt(long itemId, LocalDate date) {
         Price p = priceAt(itemId, date);
-        if (p == null) throw new IllegalArgumentException("%s이(가) 등록되지 않았습니다. 단가를 먼저 등록하거나 직접 입력해 주세요(%s 기준)".formatted(what, date));
-        return purchase ? p.purchasePrice() : p.salePrice();
+        if (p == null) throw new IllegalArgumentException("매입 단가가 등록되지 않았습니다. 매입 입고를 먼저 기록하거나 매입 단가를 등록해 주세요(%s 기준)".formatted(date));
+        return p.purchasePrice();
     }
 
     // ───────────────────────── 업체 결제 ─────────────────────────
@@ -274,7 +287,8 @@ public class IncuService {
                         int qty, long unitPrice, long amount, boolean paidDirect, Long settlementId,
                         long deductedSheets, long totalSheets) {}
 
-    public record IssueInput(Long itemId, Long memberId, LocalDate issueDate, Integer qty, Long unitPrice, Boolean paidDirect) {}
+    /** 출고는 회원·수량만 받는다. 금액은 출고일의 매입 단가로 자동 계산한다(v1.7) */
+    public record IssueInput(Long itemId, Long memberId, LocalDate issueDate, Integer qty, Boolean paidDirect) {}
 
     public List<Issue> issues(Long memberId, LocalDate from, LocalDate to) {
         return jdbc.sql("""
@@ -294,7 +308,7 @@ public class IncuService {
                         rs.getObject(12) == null ? null : rs.getLong(12), rs.getLong(13), rs.getLong(14))).list();
     }
 
-    /** 회원 출고. 단가를 비우면 그날의 판매 단가(다음 출고부터 새 단가), 직접 입력하면 그 값을 쓴다. 정산에서 기타 공제로 차감된다. */
+    /** 회원 출고. 금액 = 수량 × 출고일의 매입 단가(다음 출고부터 새 단가, 이미 내준 건은 그대로). 정산에서 기타 공제로 차감된다. */
     @Transactional
     public long addIssue(IssueInput in, LocalDate today) {
         if (in == null || in.itemId() == null) throw new IllegalArgumentException("품목을 선택해 주세요");
@@ -305,7 +319,7 @@ public class IncuService {
         if (!"ACTIVE".equals(status)) throw new IllegalArgumentException("탈퇴한 회원에게는 출고할 수 없습니다");
         LocalDate date = IncuRules.checkDate(in.issueDate(), today, "출고일");
         int qty = IncuRules.checkQty(in.qty(), false);
-        long unit = unitOrDefault(in.unitPrice(), in.itemId(), date, false, "판매 단가");
+        long unit = purchasePriceAt(in.itemId(), date);
         long amount = IncuRules.amount(qty, unit);
         IncuRules.checkStock(stock(in.itemId(), FAR) - qty, itemName(in.itemId()));
         boolean direct = Boolean.TRUE.equals(in.paidDirect());

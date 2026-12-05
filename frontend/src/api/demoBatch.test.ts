@@ -89,10 +89,10 @@ describe('인큐 공제 시연 모드(애호박 개수 × 장당 단가)', () =>
     const api = demoApi();
     await api.saveWeekly('2026-12-02', { EMART: 19000 });
     await api.addAuctions([{ saleDate: '2026-12-03', marketId: 1, outletCode: 'A_SPECIAL', boxes: 20, unitPrice: 23000, amount: 460000 }]);
-    // 회원 2: 청우 3타공(4,000매) 1박스를 박스 단가 160,000원에 가져감 → 장당 40원
-    await api.incuAddPrice({ itemId: 3, purchasePrice: 150000, salePrice: 160000, effectiveFrom: '2026-11-01' });
+    // 회원 2: 청우 3타공(4,000매) 1박스를 매입 단가(박스당) 160,000원에 가져감 → 장당 40원
+    await api.incuAddPrice({ itemId: 3, purchasePrice: 160000, effectiveFrom: '2026-11-01' });
     await api.incuAddPurchase({ itemId: 3, inDate: '2026-11-05', qty: 5, unitPrice: null, memo: '' });
-    await api.incuAddIssue({ itemId: 3, memberId: 2, issueDate: '2026-11-10', qty: 1, unitPrice: null, paidDirect: false });
+    await api.incuAddIssue({ itemId: 3, memberId: 2, issueDate: '2026-11-10', qty: 1, paidDirect: false });
     await api.saveGrid('2026-12-02', 1, [
       { memberId: 1, packingBoxes: 0, qty: { EMART: 5 } },                       // 회원 1: 인큐 안 가져감
       { memberId: 2, packingBoxes: 0, qty: { EMART: 5, A_SPECIAL: 20 } },       // 회원 2: 환산 25박스 = 애호박 500개
