@@ -9,6 +9,9 @@ public final class MemberRules {
     private static final Pattern RRN_MASKED = Pattern.compile("^\\d{6}-[1-8]\\*{6}$");
     private static final Pattern YEAR_MONTH = Pattern.compile("^\\d{4}-(0[1-9]|1[0-2])$");
 
+    /** 엑셀 일괄 등록 회원의 기본 입회비(원). 회원 정보에만 저장하고 장부에는 기록하지 않는다 */
+    public static final long ENTRY_FEE_DEFAULT = 500_000L;
+
     /** 비고 최대 글자 수(DB member.memo 길이와 같다) */
     public static final int MAX_MEMO = 500;
 

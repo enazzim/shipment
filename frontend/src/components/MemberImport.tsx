@@ -42,7 +42,7 @@ export function MemberImport({ api, onDone, onCancel }: { api: Api; onDone: (mes
         <label>회비 시작 달 <input type="month" aria-label="회비 시작 달" value={feeMonth} onChange={e => { setFeeMonth(e.target.value); setResult(null); }} /></label>
         <button onClick={() => void preview()} disabled={!file || busy || api.demo}>미리보기</button>
       </div>
-      <p className="hint">가입일 칸이 빈 회원은 '기본 가입일'로 등록합니다. 회비는 '회비 시작 달'부터 공제하고(도입 전 달은 받지 않음), 입회비는 0원으로 등록하며 장부에는 기록하지 않습니다.</p>
+      <p className="hint">가입일 칸이 빈 회원은 '기본 가입일'로 등록합니다. 회비는 '회비 시작 달'부터 공제하고(도입 전 달은 받지 않음), 입회비는 모두 기본 500,000원으로 회원 정보에만 저장하고 장부에는 기록하지 않습니다(다르면 올린 뒤 회원 수정에서 고칩니다).</p>
       {err && <p className="bad" role="alert">{err}</p>}
 
       {result && (

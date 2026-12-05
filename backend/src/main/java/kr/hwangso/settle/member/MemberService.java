@@ -32,12 +32,20 @@ public class MemberService {
 
     @Transactional
     public long register(Member input) {
+        return register(input, true);
+    }
+
+    /**
+     * 회원 등록. recordLedger 가 false 이면 입회비를 회원 정보에만 저장하고 법인통장 장부에는 기록하지 않는다(엑셀 일괄 등록).
+     */
+    @Transactional
+    public long register(Member input, boolean recordLedger) {
         Member m = MemberRules.normalize(input);
         ensureNumberFree(m.memberNo(), 0);
         m = resolveTransporter(m, 0);
         if (m.sortOrder() <= 0) m = withSortOrder(m, repo.nextSortOrder());
         long id = repo.insert(m);
-        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
+        if (recordLedger) syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
         return id;
     }
 
@@ -59,7 +67,16 @@ public class MemberService {
             jdbc.sql("UPDATE member SET transporter_name = :n WHERE transporter_name = :o").param("n", m.name()).param("o", old.name()).update();
             jdbc.sql("UPDATE transport_payment SET transporter_name = :n WHERE transporter_name = :o").param("n", m.name()).param("o", old.name()).update();
         }
-        syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
+        // 장부 줄이 이미 있으면 맞춰 주고(금액·이름), 처음 입회비를 내는 경우(0원 → 금액)에는 새로 기록한다.
+        // 입회비가 회원 정보에만 있는 회원(엑셀 일괄 등록)은 다른 정보를 고쳐도 장부에 줄이 생기지 않는다.
+        if (hasEntryFeeLedger(id) || (old.entryFeePaid() <= 0 && m.entryFeePaid() > 0)) {
+            syncEntryFee(id, m.name(), m.joinedAt(), m.entryFeePaid(), m.entryFeeAccountId());
+        }
+    }
+
+    private boolean hasEntryFeeLedger(long memberId) {
+        return jdbc.sql("SELECT COUNT(*) FROM ledger_entry WHERE member_id = :m AND category = :c")
+                .param("m", memberId).param("c", ENTRY_FEE_CATEGORY).query(Long.class).single() > 0;
     }
 
     /** 운송비는 운송 담당 회원이 받는다. 운송 이용 회원은 담당 회원 중에서 고르고, 담당이 한 명뿐이면 비워도 그 회원으로 정한다. */

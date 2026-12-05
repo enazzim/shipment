@@ -18,7 +18,7 @@ import java.util.List;
 
 /**
  * 회원 명단 엑셀 일괄 등록(v1.6). 미리보기(commit = false)는 아무것도 저장하지 않고 줄별 오류를 보여 준다.
- * 등록(commit = true)은 오류가 없는 줄만 위에서 아래 순서로 등록하며, 입회비는 0원(장부 기록 없음),
+ * 등록(commit = true)은 오류가 없는 줄만 위에서 아래 순서로 등록하며, 입회비는 기본 500,000원을 회원 정보에만 저장(장부 기록 없음),
  * 회비는 feeStartMonth 부터 공제하도록 마지막 공제 월을 그 전달로 둔다.
  */
 @Service
@@ -71,7 +71,7 @@ public class MemberImportService {
             for (int i = 0; i < rows.size(); i++) {
                 var r = rows.get(i);
                 if (!r.ok()) continue;
-                ids[i] = members.register(memberOf(null, r, false, null, lastFee));
+                ids[i] = members.register(memberOf(null, r, false, null, lastFee), false);
                 registered++;
             }
             for (int i = 0; i < rows.size(); i++) {
@@ -92,6 +92,6 @@ public class MemberImportService {
 
     private static Member memberOf(Long id, MemberImport.Row r, boolean transportApplied, String transporterName, String lastFee) {
         return new Member(id, r.memberNo(), r.name(), r.address(), r.farmNo(), r.areaPyeong(), r.crop(), r.bankName(), r.bankAccount(),
-                r.phone(), "ACTIVE", r.joinedAt(), null, 0L, transportApplied, transporterName, lastFee, 0, null, r.transporterFlag(), r.memo(), r.rrn());
+                r.phone(), "ACTIVE", r.joinedAt(), null, MemberRules.ENTRY_FEE_DEFAULT, transportApplied, transporterName, lastFee, 0, null, r.transporterFlag(), r.memo(), r.rrn());
     }
 }
