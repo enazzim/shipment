@@ -25,7 +25,7 @@ import { RATE_META, ROUNDING_OPTIONS, moveIds, orderIds, roundingRuleOf, validat
 import { MAX_WEEKLY_PRICE, normalizeAuction } from '../domain/price';
 import { DEFAULT_RATES, averagePrice, calculate } from '../domain/settlement';
 import { allocateIncu, checkIncuAmount, describeIncu, incuBalance } from '../domain/incuDeduction';
-import { draftFrom, movedOrder, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
+import { draftFrom, isMaskedRrn, maskRrn, movedOrder, normalizeRrn, resolveTransporter, transporterCandidates, validateDraft } from '../domain/member';
 import { addDays, localToday, weekStartTuesday } from '../domain/date';
 import type { DocCategory, DocCreated, DocDetail, DocInput, DocListed, DocQuery } from '../domain/documents';
 import { DocumentStore } from '../domain/documentStore';
@@ -60,6 +60,8 @@ export interface Api {
   outlets(): Promise<Outlet[]>;
   members(includeWithdrawn?: boolean): Promise<Member[]>;
   nextMember(): Promise<{ memberNo: number; sortOrder: number }>;
+  /** 주민등록번호 전체(회원 수정 화면의 '전체 보기'). 목록·조회로 받는 값은 가려져 있다. 볼 때마다 변경 이력에 기록된다 */
+  memberRrn(id: number): Promise<{ rrn: string | null }>;
   createMember(m: MemberInput): Promise<{ id: number }>;
   updateMember(id: number, m: MemberInput): Promise<void>;
   withdrawCheck(id: number, at: string): Promise<WithdrawCheck>;
@@ -305,6 +307,7 @@ export const serverApi: Api = {
   outlets: () => http('GET', '/api/outlets'),
   members: (all = false) => http('GET', '/api/members' + q({ includeWithdrawn: all })),
   nextMember: () => http('GET', '/api/members/next'),
+  memberRrn: id => http('GET', `/api/members/${id}/rrn`),
   createMember: m => http('POST', '/api/members', m),
   updateMember: (id, m) => http('PUT', `/api/members/${id}`, m),
   withdrawCheck: (id, at) => http('GET', `/api/members/${id}/withdraw-check` + q({ at })),
@@ -514,7 +517,15 @@ export function demoApi(): Api {
     const picked = resolveTransporter({ transportApplied: m.transportApplied, transporterName: m.transporterName ?? '' },
       transporterCandidates(MEMBERS, exceptId, { name: m.name, transporter: !!m.transporter }));
     if (picked.error) throw new Error(picked.error);
-    return { ...m, transporterName: picked.name };
+    return { ...m, transporterName: picked.name, rrn: resolveRrn(m.rrn, exceptId) };
+  };
+  /** 주민등록번호 처리(서버 MemberService 와 같다): 목록에서 받은 가린 값을 그대로 보내면 저장된 값을 유지하고, 그 밖에는 입력한 그대로 저장한다 */
+  const resolveRrn = (raw: string | null | undefined, exceptId: number): string | null => {
+    const rrn = normalizeRrn(raw);
+    if (!rrn) return null;
+    const cur = exceptId ? MEMBERS.find(x => x.id === exceptId) : undefined;
+    if (cur?.rrn && isMaskedRrn(rrn) && rrn === maskRrn(cur.rrn)) return cur.rrn;
+    return rrn;
   };
 
   // 기준정보 데모 상태(서버와 같은 규칙). 단, 바꾼 단가·끝수는 데모의 정산 계산 화면에는 반영되지 않는다.
@@ -891,8 +902,9 @@ export function demoApi(): Api {
   const api: Api = {
     demo: true,
     outlets: async () => OUTLETS.filter(o => o.active).map(o => ({ ...o })),
-    members: async (all = false) => MEMBERS.filter(m => all || m.status === 'ACTIVE').map(m => ({ ...m }))
+    members: async (all = false) => MEMBERS.filter(m => all || m.status === 'ACTIVE').map(m => ({ ...m, rrn: maskRrn(m.rrn) }))   // 주민등록번호는 가려서 내보낸다(서버와 같다)
       .sort((a, b) => a.sortOrder - b.sortOrder),
+    memberRrn: async id => ({ rrn: findMember(id).rrn ?? null }),
     nextMember: async () => ({
       memberNo: Math.max(0, ...MEMBERS.map(m => m.memberNo)) + 1,
       sortOrder: Math.max(0, ...MEMBERS.map(m => m.sortOrder)) + 1,
@@ -906,7 +918,7 @@ export function demoApi(): Api {
     },
     updateMember: async (id, m) => {
       const cur = findMember(id);
-      const mi = cur.status === 'ACTIVE' ? checkInput(m, id) : m;
+      const mi = cur.status === 'ACTIVE' ? checkInput(m, id) : { ...m, rrn: resolveRrn(m.rrn, id) };
       if (cur.transporter && !mi.transporter && MEMBERS.some(x => x.id !== id && x.transporterName === cur.name)) {
         throw new Error(`${cur.name} 님을 운송 담당으로 쓰는 회원이 있어 운송 담당을 뺄 수 없습니다. 먼저 그 회원의 운송 담당을 바꿔 주세요`);
       }

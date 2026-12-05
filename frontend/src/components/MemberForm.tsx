@@ -3,7 +3,7 @@ import type { Api } from '../api/client';
 import type { Member, MemberHistory } from '../domain/types';
 import type { Account } from '../domain/ledger';
 import {
-  MAX_MEMO, draftFrom, emptyDraft, errorMessage, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, type MemberDraft,
+  MAX_MEMO, MAX_RRN, draftFrom, emptyDraft, errorMessage, isMaskedRrn, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, type MemberDraft,
 } from '../domain/member';
 import { localToday } from '../domain/date';
 
@@ -47,6 +47,12 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
     <input value={String(d[k])} onChange={e => set(k, e.target.value)} {...props} />
   );
 
+  // 주민등록번호는 목록·조회에서 가려져 있다. '전체 보기'를 눌러야 전체가 나오고, 볼 때마다 변경 이력에 기록된다.
+  const revealRrn = async () => {
+    if (!member) return;
+    try { const r = await api.memberRrn(member.id); set('rrn', r.rrn ?? ''); setErr(''); } catch (ex) { setErr(errorMessage(ex)); }
+  };
+
   const cands = transporterCandidates(members, member?.id ?? 0, d);
   const pickedName = cands.includes(d.transporterName) ? d.transporterName : cands.length === 1 ? cands[0] : '';
 
@@ -75,20 +81,30 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
       <div className="fgrid">
         <label>회원번호{text('memberNo', { inputMode: 'numeric' })}</label>
         <label>이름 *<input autoFocus value={d.name} onChange={e => set('name', e.target.value)} /></label>
-        <label>가입일<input type="date" value={d.joinedAt} onChange={e => set('joinedAt', e.target.value)} /></label>
-        <label>연락처{text('phone', { placeholder: '010-0000-0000' })}</label>
+        <label className="wide">주민등록번호
+          <span className="rrnrow">
+            <input aria-label="주민등록번호" autoComplete="off" maxLength={MAX_RRN} placeholder="000000-0000000" value={d.rrn}
+              onFocus={e => e.currentTarget.select()} onChange={e => set('rrn', e.target.value)} />
+            {member && isMaskedRrn(d.rrn) && <button type="button" onClick={() => void revealRrn()}>전체 보기</button>}
+          </span>
+        </label>
         <label className="wide">주소{text('address')}</label>
+        <label>연락처{text('phone', { placeholder: '010-0000-0000' })}</label>
+        <label>입금 은행{text('bankName', { placeholder: '농협' })}</label>
+        <label className="wide">입금 계좌{text('bankAccount')}</label>
         <label>농장번호{text('farmNo')}</label>
         <label>평수{text('areaPyeong', { inputMode: 'numeric' })}</label>
         <label>농작물 종류{text('crop')}</label>
-        <label>입금 은행{text('bankName', { placeholder: '농협' })}</label>
-        <label className="wide">입금 계좌{text('bankAccount')}</label>
+        <label>가입일<input type="date" value={d.joinedAt} onChange={e => set('joinedAt', e.target.value)} /></label>
         <label>입회비 납부액(원){text('entryFeePaid', { inputMode: 'numeric' })}</label>
         <label>입회비 입금 통장
           <select aria-label="입회비 입금 통장" value={d.entryFeeAccountId} onChange={e => set('entryFeeAccountId', e.target.value)}>
             <option value="">기본 통장</option>
             {accounts.map(a => <option key={a.id} value={a.id} disabled={!a.active && String(a.id) !== d.entryFeeAccountId}>{a.name}{a.active ? '' : ' (사용 안 함)'}</option>)}
           </select>
+        </label>
+        <label>회비 공제 완료 월
+          <input value={d.lastFeeMonth} placeholder="2026-10" onChange={e => set('lastFeeMonth', e.target.value)} />
         </label>
         <label>표시 순서{text('sortOrder', { inputMode: 'numeric' })}</label>
         <label className="check inline">
@@ -103,9 +119,6 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
         <label className="check inline">
           <input type="checkbox" aria-label="운송 담당" checked={d.transporter} onChange={e => set('transporter', e.target.checked)} /> 운송 담당 회원(월말에 운송비를 받음)
         </label>
-        <label>회비 공제 완료 월
-          <input value={d.lastFeeMonth} placeholder="2026-10" onChange={e => set('lastFeeMonth', e.target.value)} />
-        </label>
         <label className="full">비고 <small>({d.memo.length}/{MAX_MEMO}자 · 정산서에는 나오지 않습니다)</small>
           <textarea aria-label="비고" rows={3} maxLength={MAX_MEMO} value={d.memo} onChange={e => set('memo', e.target.value)} />
         </label>
@@ -114,6 +127,7 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
         회비 공제 완료 월은 마지막으로 회비를 낸 달입니다. 비워 두면 가입한 달부터 회비를 공제합니다.
         기존 회원은 그 달 이후로 밀린 달만큼 다음 정산에서 한꺼번에 공제됩니다.
         입회비를 입력하면 법인통장 장부에 수입(입회비)으로 함께 기록됩니다.
+        주민등록번호는 목록에서 가려서 보이고, '전체 보기'를 누를 때마다 변경 이력에 기록됩니다. 형식은 검사하지 않고 적은 그대로 저장됩니다.
         운송비는 운송을 맡은 회원이 받습니다. 그 회원에서 '운송 담당'을 표시하면 다른 회원의 '운송 담당 회원' 칸에서 고를 수 있고, 담당이 한 명뿐이면 자동으로 정해집니다.
       </p>
       {err && <p className="bad" role="alert">{err}</p>}

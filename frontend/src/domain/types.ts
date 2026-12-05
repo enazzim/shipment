@@ -36,6 +36,8 @@ export interface Member {
   sortOrder: number;
   /** 비고(특이사항 메모, 500자 이하). 정산서에는 나오지 않는다 */
   memo?: string | null;
+  /** 주민등록번호. 목록·조회로 받은 값은 가려져 있다(000000-1******). 저장할 때 가려진 값 그대로 보내면 기존 번호를 유지한다 */
+  rrn?: string | null;
   /** 입회비가 기록된 통장(장부에서 읽음). 저장 때 비우면 기존 통장 유지, 처음이면 기본 통장 */
   entryFeeAccountId?: number | null;
 }

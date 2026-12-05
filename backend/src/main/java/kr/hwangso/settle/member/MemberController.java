@@ -21,7 +21,12 @@ public class MemberController {
 
     @GetMapping
     public List<Member> list(@RequestParam(defaultValue = "false") boolean includeWithdrawn) {
-        return repo.findAll(includeWithdrawn);
+        return repo.findAll(includeWithdrawn).stream().map(MemberController::masked).toList();
+    }
+
+    /** 목록·조회로는 주민등록번호를 가려서(000000-1******) 내보낸다 */
+    private static Member masked(Member m) {
+        return m.withRrn(MemberRules.mask(m.rrn()));
     }
 
     /** 신규 등록 화면이 채워 줄 번호·표시 순서 제안값 */
@@ -32,7 +37,16 @@ public class MemberController {
 
     @GetMapping("/{id}")
     public Member get(@PathVariable long id) {
-        return repo.findById(id).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + id));
+        return masked(repo.findById(id).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + id)));
+    }
+
+    /** 주민등록번호 전체. 회원 수정 화면에서 '전체 보기'를 눌렀을 때만 쓴다(변경 이력에 조회 기록이 남는다) */
+    @GetMapping("/{id}/rrn")
+    public Map<String, String> rrn(@PathVariable long id) {
+        String v = service.viewRrn(id);
+        Map<String, String> out = new java.util.HashMap<>();
+        out.put("rrn", v);
+        return out;
     }
 
     @GetMapping("/{id}/history")

@@ -78,19 +78,44 @@ class MemberRulesTest {
     void memoRules() {
         var base = ok();
         Member withMemo = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
-                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "  특이사항  ");
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "  특이사항  ", null);
         assertEquals("특이사항", MemberRules.normalize(withMemo).memo());
         assertNull(MemberRules.normalize(base).memo());
         Member blank = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
-                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "   ");
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "   ", null);
         assertNull(MemberRules.normalize(blank).memo());
         Member max = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
-                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(500));
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(500), null);
         assertEquals(500, MemberRules.normalize(max).memo().length());
         Member over = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
-                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(501));
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(501), null);
         var e = assertThrows(IllegalArgumentException.class, () -> MemberRules.normalize(over));
         assertTrue(e.getMessage().contains("500자"));
+    }
+
+    @Test
+    @DisplayName("주민등록번호는 형식을 검사하지 않고 입력한 그대로(앞뒤 공백만 정리) 저장한다")
+    void rrnFreeForm() {
+        for (String any : new String[]{"800101-1234567", "8001011234567", "123", "모름", "800101-1******", "abc-???", "0501013234567"})
+            assertEquals(any, MemberRules.normalizeRrn(any), any);
+        assertEquals("800101-1234567", MemberRules.normalizeRrn("  800101-1234567  "));
+        assertNull(MemberRules.normalizeRrn(null));
+        assertNull(MemberRules.normalizeRrn("   "));
+        assertThrows(IllegalArgumentException.class, () -> MemberRules.normalizeRrn("가".repeat(101)));
+        assertEquals(100, MemberRules.normalizeRrn("가".repeat(100)).length());
+    }
+
+    @Test
+    @DisplayName("가린 값: 앞 8글자만 남기고 가리며, 8글자 이하는 가릴 것이 없다")
+    void rrnMask() {
+        assertEquals("800101-1******", MemberRules.mask("800101-1234567"));
+        assertEquals("모름", MemberRules.mask("모름"));
+        assertEquals("12345678", MemberRules.mask("12345678"));
+        assertNull(MemberRules.mask(null));
+        assertTrue(MemberRules.isMasked("800101-1******"));
+        assertFalse(MemberRules.isMasked("800101-1234567"));
+        assertFalse(MemberRules.isMasked("모름"));
+        assertFalse(MemberRules.isMasked(null));
     }
 
     @Test

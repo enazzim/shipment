@@ -152,6 +152,29 @@ class MemberImportTest {
     }
 
     @Test
+    @DisplayName("양식의 열 순서는 회원번호·이름·주민등록번호·주소·연락처·은행·계좌번호·농장번호·평수·농작물 종류·가입일·운송 이용·운송 담당 회원·비고")
+    void headerOrder() {
+        assertEquals(List.of("회원번호", "이름", "주민등록번호", "주소", "연락처", "은행", "계좌번호", "농장번호", "평수", "농작물 종류", "가입일", "운송 이용", "운송 담당 회원", "비고"), MemberImport.HEADERS);
+    }
+
+    @Test
+    @DisplayName("주민등록번호는 적은 그대로 읽는다(형식·중복 검사 없음, 비우면 없음, 100자 초과만 오류)")
+    void rrnAsTyped() throws Exception {
+        var rows = MemberImport.validate(sheet(new String[]{"이름", "주민등록번호"},
+                new Object[]{"가", "800101-1234567"}, new Object[]{"나", "8001012345678"}, new Object[]{"다", "모름"},
+                new Object[]{"라", "800101-1234567"}, new Object[]{"마", null}, new Object[]{"바", "가".repeat(101)}), ctx(Set.of(), Set.of(), Set.of(), 1));
+        assertEquals("800101-1234567", rows.get(0).rrn());
+        assertEquals("8001012345678", rows.get(1).rrn());
+        assertEquals("모름", rows.get(2).rrn());
+        assertTrue(rows.get(3).ok());                       // 같은 번호가 또 있어도 오류가 아니다
+        assertEquals("800101-1234567", rows.get(3).rrn());
+        assertTrue(rows.get(4).ok());
+        assertNull(rows.get(4).rrn());
+        assertFalse(rows.get(5).ok());
+        assertTrue(rows.get(5).errors().get(0).contains("주민등록번호"));
+    }
+
+    @Test
     @DisplayName("엑셀이 아닌 파일은 안내 문구로 거부")
     void notExcel() {
         var e = assertThrows(IllegalArgumentException.class, () -> MemberImport.read(new ByteArrayInputStream("이름,가".getBytes())));

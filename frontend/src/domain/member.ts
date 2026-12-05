@@ -6,6 +6,21 @@ export const ENTRY_FEE_DEFAULT = 500_000;
 /** 비고 최대 글자 수(서버 MemberRules.MAX_MEMO 와 같다) */
 export const MAX_MEMO = 500;
 
+// ───── 주민등록번호(서버 MemberRules 와 같은 규칙) ─────
+// 형식·날짜·중복을 검사하지 않고 입력한 그대로 저장한다. 목록·조회로는 앞 8글자만 보이게 가려서 내려온다.
+
+/** 주민등록번호 최대 글자 수(서버 MemberRules.MAX_RRN 과 같다) */
+export const MAX_RRN = 100;
+
+/** 가려서 내려온 값(앞 8글자 + ******)인지 */
+export const isMaskedRrn = (s: string | null | undefined): boolean => !!s && s.length === 14 && s.endsWith('******');
+
+/** 앞 8글자만 남기고 가린다. 8글자 이하는 가릴 것이 없어 그대로. 없으면 null */
+export const maskRrn = (rrn: string | null | undefined): string | null => (rrn ? (rrn.length <= 8 ? rrn : rrn.slice(0, 8) + '******') : null);
+
+/** 입력한 그대로(앞뒤 공백만 정리). 비면 null */
+export const normalizeRrn = (raw: string | null | undefined): string | null => (raw ?? '').trim() || null;
+
 /** 입력 칸은 전부 문자열로 다룬다(숫자 칸의 빈 값·입력 중 상태를 그대로 두기 위해). */
 export interface MemberDraft {
   memberNo: string;
@@ -29,13 +44,15 @@ export interface MemberDraft {
   sortOrder: string;
   /** 비고(특이사항 메모) */
   memo: string;
+  /** 주민등록번호(수정 화면에서는 가려진 값으로 시작한다) */
+  rrn: string;
 }
 
 export function emptyDraft(next: { memberNo: number; sortOrder: number }, today: string): MemberDraft {
   return {
     memberNo: String(next.memberNo), name: '', joinedAt: today, phone: '', address: '', farmNo: '', areaPyeong: '',
     crop: '애호박', bankName: '', bankAccount: '', entryFeePaid: String(ENTRY_FEE_DEFAULT), entryFeeAccountId: '',
-    transportApplied: false, transporterName: '', transporter: false, lastFeeMonth: '', sortOrder: String(next.sortOrder), memo: '',
+    transportApplied: false, transporterName: '', transporter: false, lastFeeMonth: '', sortOrder: String(next.sortOrder), memo: '', rrn: '',
   };
 }
 
@@ -45,7 +62,7 @@ export function draftFrom(m: Member): MemberDraft {
     farmNo: m.farmNo ?? '', areaPyeong: m.areaPyeong == null ? '' : String(m.areaPyeong), crop: m.crop ?? '',
     bankName: m.bankName ?? '', bankAccount: m.bankAccount ?? '', entryFeePaid: String(m.entryFeePaid), entryFeeAccountId: m.entryFeeAccountId == null ? '' : String(m.entryFeeAccountId),
     transportApplied: m.transportApplied, transporterName: m.transporterName ?? '', transporter: m.transporter ?? false,
-    lastFeeMonth: m.lastFeeMonth ?? '', sortOrder: String(m.sortOrder), memo: m.memo ?? '',
+    lastFeeMonth: m.lastFeeMonth ?? '', sortOrder: String(m.sortOrder), memo: m.memo ?? '', rrn: m.rrn ?? '',
   };
 }
 
@@ -75,6 +92,7 @@ export function validateDraft(d: MemberDraft): string | null {
   if (!isInt(d.sortOrder)) return '표시 순서는 0 이상의 숫자로 입력해 주세요';
   const fee = d.lastFeeMonth.trim();
   if (fee && !/^\d{4}-(0[1-9]|1[0-2])$/.test(fee)) return '회비 공제 월은 2026-10 처럼 입력해 주세요';
+  if (d.rrn.trim().length > MAX_RRN) return `주민등록번호는 ${MAX_RRN}자 이하로 입력해 주세요`;
   if (d.memo.trim().length > MAX_MEMO) return `비고는 ${MAX_MEMO}자 이하로 입력해 주세요`;
   return null;
 }
@@ -96,7 +114,7 @@ export function toMemberInput(d: MemberDraft): MemberInput {
     bankName: nul(d.bankName), bankAccount: nul(d.bankAccount), phone: nul(d.phone),
     joinedAt: d.joinedAt, entryFeePaid: Number(d.entryFeePaid), entryFeeAccountId: d.entryFeeAccountId ? Number(d.entryFeeAccountId) : null, transportApplied: d.transportApplied,
     transporterName: d.transportApplied ? nul(d.transporterName) : null, transporter: d.transporter,
-    lastFeeMonth: nul(d.lastFeeMonth), sortOrder: Number(d.sortOrder), memo: nul(d.memo),
+    lastFeeMonth: nul(d.lastFeeMonth), sortOrder: Number(d.sortOrder), memo: nul(d.memo), rrn: normalizeRrn(d.rrn),
   };
 }
 

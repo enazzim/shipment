@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftFrom, emptyDraft, movedOrder, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, withdrawIsClean } from './member';
+import { draftFrom, emptyDraft, isMaskedRrn, maskRrn, movedOrder, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, withdrawIsClean } from './member';
 import type { Member } from './types';
 
 const base = () => emptyDraft({ memberNo: 3, sortOrder: 3 }, '2026-11-21');
@@ -89,6 +89,35 @@ describe('비고(v1.7)', () => {
   it('500자까지 받고 501자는 거부', () => {
     expect(validateDraft({ ...filled(), memo: '가'.repeat(500) })).toBeNull();
     expect(validateDraft({ ...filled(), memo: '가'.repeat(501) })).toContain('500자');
+  });
+});
+
+describe('주민등록번호(입력한 그대로)', () => {
+  it('신규 기본값은 빈 칸, 요청 본문에는 앞뒤 공백만 정리해 그대로 실린다', () => {
+    expect(base().rrn).toBe('');
+    expect(toMemberInput(filled()).rrn).toBeNull();
+    expect(toMemberInput({ ...filled(), rrn: '  800101-1234567 ' }).rrn).toBe('800101-1234567');
+    expect(toMemberInput({ ...filled(), rrn: '모름' }).rrn).toBe('모름');
+    expect(toMemberInput({ ...filled(), rrn: '   ' }).rrn).toBeNull();
+  });
+  it('형식은 검사하지 않고 100자만 넘지 않으면 된다', () => {
+    for (const any of ['800101-1234567', '1234', '모름', 'abc-???', '800101-9999999']) expect(validateDraft({ ...filled(), rrn: any }), any).toBeNull();
+    expect(validateDraft({ ...filled(), rrn: '가'.repeat(100) })).toBeNull();
+    expect(validateDraft({ ...filled(), rrn: '가'.repeat(101) })).toContain('100자');
+  });
+  it('가림: 앞 8글자만 남기고, 가린 값인지 알아본다', () => {
+    expect(maskRrn('800101-1234567')).toBe('800101-1******');
+    expect(maskRrn('모름')).toBe('모름');
+    expect(maskRrn(null)).toBeNull();
+    expect(isMaskedRrn('800101-1******')).toBe(true);
+    expect(isMaskedRrn('800101-1234567')).toBe(false);
+    expect(isMaskedRrn(null)).toBe(false);
+  });
+  it('수정 화면: 회원 → 입력 칸 → 요청 본문이 값을 보존한다', () => {
+    const m: Member = { id: 1, memberNo: 1, name: '가', status: 'ACTIVE', joinedAt: '2026-01-01', entryFeePaid: 0, transportApplied: false, sortOrder: 1, rrn: '800101-1******' };
+    expect(draftFrom(m).rrn).toBe('800101-1******');
+    expect(toMemberInput(draftFrom(m)).rrn).toBe('800101-1******');   // 가린 값 그대로 → 서버가 기존 번호를 유지
+    expect(draftFrom({ ...m, rrn: null }).rrn).toBe('');
   });
 });
 

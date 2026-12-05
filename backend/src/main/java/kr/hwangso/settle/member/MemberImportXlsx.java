@@ -35,11 +35,11 @@ public final class MemberImportXlsx {
                 c.setCellStyle(head);
                 sh.setColumnWidth(i, switch (heads.get(i)) {
                     case "주소", "비고" -> 14000;
-                    case "계좌번호", "연락처", "운송 담당 회원", "농작물 종류" -> 5200;
+                    case "계좌번호", "연락처", "운송 담당 회원", "농작물 종류", "주민등록번호" -> 5200;
                     default -> 3200;
                 });
                 switch (heads.get(i)) {
-                    case "농장번호", "계좌번호", "연락처", "은행", "운송 담당 회원", "비고" -> sh.setDefaultColumnStyle(i, textSt);
+                    case "농장번호", "계좌번호", "연락처", "은행", "운송 담당 회원", "비고", "주민등록번호" -> sh.setDefaultColumnStyle(i, textSt);
                     case "가입일" -> sh.setDefaultColumnStyle(i, dateSt);
                     default -> { }
                 }
@@ -57,6 +57,7 @@ public final class MemberImportXlsx {
                     "칸 설명",
                     "- 회원번호: 비우면 쓰지 않은 번호를 순서대로 붙입니다. 이미 쓰는 번호나 명단 안에서 겹치는 번호는 오류입니다.",
                     "- 이름: 필수. 동명이인은 그대로 등록됩니다(경고만 나옵니다).",
+                    "- 주민등록번호: 적은 그대로 저장합니다(형식·하이픈은 검사하지 않습니다). 글자 칸이라 앞자리 0이 지워지지 않습니다. 화면 목록에는 앞 8글자만 보이게 가려서 나옵니다.",
                     "- 평수: 숫자만.",
                     "- 가입일: 2026-10-01 처럼. 비우면 올릴 때 정한 '기본 가입일'이 들어갑니다.",
                     "- 운송 이용: 농가→선별장 운송을 이용하면 O, 아니면 X(비우면 X).",

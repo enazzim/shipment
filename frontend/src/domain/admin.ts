@@ -30,10 +30,10 @@ export const ENTITY_LABEL: Record<string, string> = {
   settlement: '정산', RECEIPT: '선별', WEEKLY_PRICE: '주간 시세', AUCTION: '공판 결과', OUTLET: '출고처·등급', RATE: '공제 단가', SETTING: '기준 설정',
   ISSUER: '발행 명의', MARKET: '공판장', MATERIAL_ITEM: '인큐 품목', MATERIAL_PRICE: '인큐 단가', MATERIAL_PURCHASE: '인큐 매입', MATERIAL_ISSUE: '인큐 출고',
   SUPPLIER_PAYMENT: '업체 결제', STOCKTAKE: '재고 실사', LEDGER: '장부 입출금', WORKER: '선별 인력', WAGE_PAYMENT: '월급 지급', TRANSPORT_PAYMENT: '운송비 지급',
-  DOCUMENT: '작목반 문서', DOC_CATEGORY: '문서 종류', BACKUP: '백업·복구', BACKUP_SETTINGS: '백업 설정', AUTH: '로그인',
+  MEMBER: '회원', DOCUMENT: '작목반 문서', DOC_CATEGORY: '문서 종류', BACKUP: '백업·복구', BACKUP_SETTINGS: '백업 설정', AUTH: '로그인',
 };
 export const ACTION_LABEL: Record<string, string> = {
-  CREATE: '추가', UPDATE: '수정', DELETE: '삭제', MOVE: '순서 변경', VERSION: '새 버전', DELETE_VERSION: '버전 삭제', CONFIRM: '확정', RESETTLE: '재정산', CANCEL: '취소', TRANSFERRED: '입금 완료', TRANSFER_UNDONE: '입금 완료 취소',
+  CREATE: '추가', UPDATE: '수정', DELETE: '삭제', MOVE: '순서 변경', VERSION: '새 버전', RRN_VIEW: '주민등록번호 보기', DELETE_VERSION: '버전 삭제', CONFIRM: '확정', RESETTLE: '재정산', CANCEL: '취소', TRANSFERRED: '입금 완료', TRANSFER_UNDONE: '입금 완료 취소',
   PAID_DIRECT: '직접 납부', MANUAL: '지금 백업', AUTO: '자동 백업', PRERESTORE: '복구 전 백업', RESTORE: '복구', PASSWORD_SET: '비밀번호 설정', PASSWORD_CHANGED: '비밀번호 변경', LOGIN_FAILED: '로그인 실패',
 };
 export const entityLabel = (e: string) => ENTITY_LABEL[e] ?? e;
