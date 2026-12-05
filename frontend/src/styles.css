@@ -91,6 +91,9 @@ table.list td.empty { text-align: center; color: var(--muted); padding: 1.2rem; 
 .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .6rem .9rem; align-items: end; }
 .fgrid label { display: flex; flex-direction: column; gap: .2rem; font-size: .9rem; color: var(--muted); }
 .fgrid label.wide { grid-column: span 2; }
+.fgrid label.full { grid-column: 1 / -1; }
+.fgrid textarea { padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--ink); width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+table.list td.memo-cell { text-align: left; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fgrid label.inline { flex-direction: row; align-items: center; gap: .4rem; color: var(--ink); }
 .fgrid input { padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--ink); width: 100%; }
 .fgrid input:disabled { background: #f3f4f6; color: #9ca3af; }

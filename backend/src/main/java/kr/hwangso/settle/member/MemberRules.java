@@ -7,6 +7,9 @@ public final class MemberRules {
 
     private static final Pattern YEAR_MONTH = Pattern.compile("^\\d{4}-(0[1-9]|1[0-2])$");
 
+    /** 비고 최대 글자 수(DB member.memo 길이와 같다) */
+    public static final int MAX_MEMO = 500;
+
     private MemberRules() {}
 
     /** 문자열 앞뒤 공백을 지우고, 비어 있으면 null 로 바꾼 새 Member 를 돌려준다. */
@@ -26,11 +29,13 @@ public final class MemberRules {
         }
         String transporter = trim(m.transporterName());
         if (!m.transportApplied()) transporter = null;   // 운송 미이용이면 운송자 이름은 의미 없음
+        String memo = trim(m.memo());
+        if (memo != null && memo.length() > MAX_MEMO) throw new IllegalArgumentException("비고는 " + MAX_MEMO + "자 이하로 입력해 주세요");
 
         return new Member(m.id(), m.memberNo(), name, trim(m.address()), trim(m.farmNo()), m.areaPyeong(),
                 trim(m.crop()), trim(m.bankName()), trim(m.bankAccount()), trim(m.phone()), m.status(),
                 m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), m.transportApplied(), transporter,
-                lastFee, m.sortOrder(), m.entryFeeAccountId(), m.transporter());
+                lastFee, m.sortOrder(), m.entryFeeAccountId(), m.transporter(), memo);
     }
 
     private static String trim(String s) {

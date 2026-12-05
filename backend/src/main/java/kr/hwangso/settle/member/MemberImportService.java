@@ -90,6 +90,6 @@ public class MemberImportService {
 
     private static Member memberOf(Long id, MemberImport.Row r, boolean transportApplied, String transporterName, String lastFee) {
         return new Member(id, r.memberNo(), r.name(), r.address(), r.farmNo(), r.areaPyeong(), r.crop(), r.bankName(), r.bankAccount(),
-                r.phone(), "ACTIVE", r.joinedAt(), null, 0L, transportApplied, transporterName, lastFee, 0, null, r.transporterFlag());
+                r.phone(), "ACTIVE", r.joinedAt(), null, 0L, transportApplied, transporterName, lastFee, 0, null, r.transporterFlag(), r.memo());
     }
 }

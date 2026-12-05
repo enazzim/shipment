@@ -33,6 +33,8 @@ export interface Member {
   transporter?: boolean;
   lastFeeMonth?: string | null;
   sortOrder: number;
+  /** 비고(특이사항 메모, 500자 이하). 정산서에는 나오지 않는다 */
+  memo?: string | null;
   /** 입회비가 기록된 통장(장부에서 읽음). 저장 때 비우면 기존 통장 유지, 처음이면 기본 통장 */
   entryFeeAccountId?: number | null;
 }

@@ -34,12 +34,12 @@ public final class MemberImportXlsx {
                 c.setCellValue(heads.get(i));
                 c.setCellStyle(head);
                 sh.setColumnWidth(i, switch (heads.get(i)) {
-                    case "주소" -> 14000;
+                    case "주소", "비고" -> 14000;
                     case "계좌번호", "연락처", "운송 담당 회원", "농작물 종류" -> 5200;
                     default -> 3200;
                 });
                 switch (heads.get(i)) {
-                    case "농장번호", "계좌번호", "연락처", "은행", "운송 담당 회원" -> sh.setDefaultColumnStyle(i, textSt);
+                    case "농장번호", "계좌번호", "연락처", "은행", "운송 담당 회원", "비고" -> sh.setDefaultColumnStyle(i, textSt);
                     case "가입일" -> sh.setDefaultColumnStyle(i, dateSt);
                     default -> { }
                 }
@@ -61,6 +61,7 @@ public final class MemberImportXlsx {
                     "- 가입일: 2026-10-01 처럼. 비우면 올릴 때 정한 '기본 가입일'이 들어갑니다.",
                     "- 운송 이용: 농가→선별장 운송을 이용하면 O, 아니면 X(비우면 X).",
                     "- 운송 담당 회원: 운송 이용이 O인 회원의 운송을 맡는 회원 이름(운송비를 받는 회원). 이 명단에 있는 이름이어야 하고, 그 회원은 자동으로 '운송 담당'이 됩니다. 담당이 한 명뿐이면 비워도 됩니다.",
+                    "- 비고: 맨 끝 칸. 특이사항을 자유롭게(500자 이하). 정산서에는 나오지 않습니다.",
                     "",
                     "올리기 전에 미리보기에서 줄별 오류를 확인할 수 있고, 오류가 없는 줄만 등록됩니다.",
                     "입회비는 이 명단에서 받지 않습니다(0원으로 등록, 장부에는 기록하지 않음). 회비는 올릴 때 정한 달부터 공제합니다.",

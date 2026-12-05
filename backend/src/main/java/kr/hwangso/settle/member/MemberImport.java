@@ -21,7 +21,7 @@ public final class MemberImport {
 
     private MemberImport() {}
 
-    public static final List<String> HEADERS = List.of("회원번호", "이름", "주소", "농장번호", "평수", "농작물 종류", "은행", "계좌번호", "연락처", "가입일", "운송 이용", "운송 담당 회원");
+    public static final List<String> HEADERS = List.of("회원번호", "이름", "주소", "농장번호", "평수", "농작물 종류", "은행", "계좌번호", "연락처", "가입일", "운송 이용", "운송 담당 회원", "비고");
     public static final int MAX_ROWS = 500;
 
     private static final Pattern DATE = Pattern.compile("^(\\d{4})[-./](\\d{1,2})[-./](\\d{1,2})\\.?$");
@@ -36,7 +36,7 @@ public final class MemberImport {
     /** 검증을 마친 한 줄. errors 가 비어 있어야 등록할 수 있다. transporterFlag = 이 회원이 운송 담당으로 지정됨 */
     public record Row(int rowNo, String name, int memberNo, String address, String farmNo, Integer areaPyeong, String crop,
                       String bankName, String bankAccount, String phone, LocalDate joinedAt, boolean transportApplied,
-                      String transporterName, boolean transporterFlag, List<String> errors, List<String> warnings) {
+                      String transporterName, boolean transporterFlag, String memo, List<String> errors, List<String> warnings) {
         public boolean ok() { return errors.isEmpty(); }
     }
 
@@ -107,7 +107,7 @@ public final class MemberImport {
     public static List<Row> validate(List<RawRow> raws, Context ctx) {
         int n = raws.size();
         String[] name = new String[n], address = new String[n], farm = new String[n], crop = new String[n], bank = new String[n], acct = new String[n],
-                phone = new String[n], transporter = new String[n];
+                phone = new String[n], transporter = new String[n], memo = new String[n];
         Integer[] no = new Integer[n], area = new Integer[n];
         LocalDate[] joined = new LocalDate[n];
         boolean[] transport = new boolean[n];
@@ -128,6 +128,7 @@ public final class MemberImport {
             phone[i] = limited(r.get("연락처"), 30, "연락처", er);
             transporter[i] = limited(r.get("운송 담당 회원"), 40, "운송 담당 회원", er);
             if (transporter[i] == null) transporter[i] = "";
+            memo[i] = limited(r.get("비고"), MemberRules.MAX_MEMO, "비고", er);
             no[i] = optionalInt(r.get("회원번호"), 1, "회원번호는 1 이상의 숫자로 적어 주세요", er);
             area[i] = optionalInt(r.get("평수"), 0, "평수는 0 이상의 숫자로 적어 주세요", er);
             String d = r.get("가입일").trim();
@@ -187,7 +188,7 @@ public final class MemberImport {
         List<Row> out = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             out.add(new Row(raws.get(i).rowNo(), name[i], no[i], address[i], farm[i], area[i], crop[i], bank[i], acct[i], phone[i], joined[i],
-                    transport[i], transport[i] && !transporter[i].isEmpty() ? transporter[i] : null, flag[i], errors.get(i), warnings.get(i)));
+                    transport[i], transport[i] && !transporter[i].isEmpty() ? transporter[i] : null, flag[i], memo[i], errors.get(i), warnings.get(i)));
         }
         return out;
     }

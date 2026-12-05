@@ -71,7 +71,7 @@ public class MemberService {
             throw new IllegalArgumentException("%s 님은 운송 담당 회원이 아닙니다. 운송을 맡는 회원의 '운송 담당'을 먼저 표시해 주세요".formatted(chosen));
         }
         return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(), m.bankName(), m.bankAccount(),
-                m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), true, chosen, m.lastFeeMonth(), m.sortOrder(), m.entryFeeAccountId(), m.transporter());
+                m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(), m.entryFeePaid(), true, chosen, m.lastFeeMonth(), m.sortOrder(), m.entryFeeAccountId(), m.transporter(), m.memo());
     }
 
     /** 회원 순서를 한 칸 옮긴다. 화면에 보이는 회원(탈퇴 숨김이면 정상 회원만) 사이에서 이웃과 자리를 바꾸고, 전체 순번을 1부터 다시 매긴다. */
@@ -106,7 +106,7 @@ public class MemberService {
     private static Member withSortOrder(Member m, int sortOrder) {
         return new Member(m.id(), m.memberNo(), m.name(), m.address(), m.farmNo(), m.areaPyeong(), m.crop(),
                 m.bankName(), m.bankAccount(), m.phone(), m.status(), m.joinedAt(), m.withdrawnAt(),
-                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder, m.entryFeeAccountId(), m.transporter());
+                m.entryFeePaid(), m.transportApplied(), m.transporterName(), m.lastFeeMonth(), sortOrder, m.entryFeeAccountId(), m.transporter(), m.memo());
     }
 
     /** 입회비로 고를 수 있는 통장: 사용 중이어야 한다(이미 그 통장에 있는 기록을 고치는 경우는 허용). */

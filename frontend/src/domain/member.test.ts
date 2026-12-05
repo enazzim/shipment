@@ -71,6 +71,27 @@ describe('서버 요청 본문 변환', () => {
   });
 });
 
+describe('비고(v1.7)', () => {
+  it('신규 기본값은 빈 비고, 요청 본문에서는 공백을 지우고 비면 null', () => {
+    expect(base().memo).toBe('');
+    expect(toMemberInput(filled()).memo).toBeNull();
+    expect(toMemberInput({ ...filled(), memo: '  계좌 변경 예정  ' }).memo).toBe('계좌 변경 예정');
+    expect(toMemberInput({ ...filled(), memo: '   ' }).memo).toBeNull();
+  });
+
+  it('수정 화면에서 비고가 입력 칸으로 왔다가 그대로 돌아간다', () => {
+    const m: Member = { id: 1, memberNo: 1, name: '가', status: 'ACTIVE', joinedAt: '2026-01-01', entryFeePaid: 0, transportApplied: false, sortOrder: 1, memo: '막내 아들이 대신 옴' };
+    expect(draftFrom(m).memo).toBe('막내 아들이 대신 옴');
+    expect(toMemberInput(draftFrom(m)).memo).toBe('막내 아들이 대신 옴');
+    expect(draftFrom({ ...m, memo: null }).memo).toBe('');
+  });
+
+  it('500자까지 받고 501자는 거부', () => {
+    expect(validateDraft({ ...filled(), memo: '가'.repeat(500) })).toBeNull();
+    expect(validateDraft({ ...filled(), memo: '가'.repeat(501) })).toContain('500자');
+  });
+});
+
 describe('운송 담당 회원(v1.6: 운송비는 회원이 받는다)', () => {
   const mem = (id: number, name: string, transporter: boolean, status: Member['status'] = 'ACTIVE'): Member => ({
     id, memberNo: id, name, status, joinedAt: '2025-10-01', entryFeePaid: 0, transportApplied: false, transporter, lastFeeMonth: null, sortOrder: id,

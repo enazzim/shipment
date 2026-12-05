@@ -74,6 +74,26 @@ class MemberRulesTest {
     }
 
     @Test
+    @DisplayName("비고: 앞뒤 공백을 지우고, 비면 null, 500자까지만 받는다")
+    void memoRules() {
+        var base = ok();
+        Member withMemo = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "  특이사항  ");
+        assertEquals("특이사항", MemberRules.normalize(withMemo).memo());
+        assertNull(MemberRules.normalize(base).memo());
+        Member blank = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "   ");
+        assertNull(MemberRules.normalize(blank).memo());
+        Member max = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(500));
+        assertEquals(500, MemberRules.normalize(max).memo().length());
+        Member over = new Member(base.id(), base.memberNo(), base.name(), base.address(), base.farmNo(), base.areaPyeong(), base.crop(), base.bankName(),
+                base.bankAccount(), base.phone(), base.status(), base.joinedAt(), base.withdrawnAt(), base.entryFeePaid(), false, null, null, 0, null, false, "가".repeat(501));
+        var e = assertThrows(IllegalArgumentException.class, () -> MemberRules.normalize(over));
+        assertTrue(e.getMessage().contains("500자"));
+    }
+
+    @Test
     @DisplayName("정상 입력은 그대로 통과한다")
     void validPasses() {
         Member n = MemberRules.normalize(ok());

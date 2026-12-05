@@ -140,6 +140,18 @@ class MemberImportTest {
     }
 
     @Test
+    @DisplayName("비고는 양식의 맨 끝 열이고, 그대로 읽어 가며, 500자를 넘으면 오류")
+    void memoColumn() throws Exception {
+        assertEquals("비고", MemberImport.HEADERS.get(MemberImport.HEADERS.size() - 1));
+        var rows = MemberImport.validate(sheet(new String[]{"이름", "비고"},
+                new Object[]{"가", "  계좌 변경 예정 "}, new Object[]{"나"}, new Object[]{"다", "라".repeat(501)}), ctx(Set.of(), Set.of(), Set.of(), 1));
+        assertEquals("계좌 변경 예정", rows.get(0).memo());
+        assertNull(rows.get(1).memo());
+        assertFalse(rows.get(2).ok());
+        assertTrue(rows.get(2).errors().get(0).contains("비고"));
+    }
+
+    @Test
     @DisplayName("엑셀이 아닌 파일은 안내 문구로 거부")
     void notExcel() {
         var e = assertThrows(IllegalArgumentException.class, () -> MemberImport.read(new ByteArrayInputStream("이름,가".getBytes())));

@@ -3,7 +3,7 @@ import type { Api } from '../api/client';
 import type { Member, MemberHistory } from '../domain/types';
 import type { Account } from '../domain/ledger';
 import {
-  draftFrom, emptyDraft, errorMessage, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, type MemberDraft,
+  MAX_MEMO, draftFrom, emptyDraft, errorMessage, resolveTransporter, toMemberInput, transporterCandidates, validateDraft, type MemberDraft,
 } from '../domain/member';
 import { localToday } from '../domain/date';
 
@@ -105,6 +105,9 @@ export function MemberForm({ api, member, onDone, onCancel }: Props) {
         </label>
         <label>회비 공제 완료 월
           <input value={d.lastFeeMonth} placeholder="2026-10" onChange={e => set('lastFeeMonth', e.target.value)} />
+        </label>
+        <label className="full">비고 <small>({d.memo.length}/{MAX_MEMO}자 · 정산서에는 나오지 않습니다)</small>
+          <textarea aria-label="비고" rows={3} maxLength={MAX_MEMO} value={d.memo} onChange={e => set('memo', e.target.value)} />
         </label>
       </div>
       <p className="hint">

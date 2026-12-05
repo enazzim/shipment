@@ -20,7 +20,7 @@ public class MemberRepository {
             rs.getString("status"), toLocal(rs.getDate("joined_at")), toLocal(rs.getDate("withdrawn_at")),
             rs.getLong("entry_fee_paid"), rs.getBoolean("transport_applied"), rs.getString("transporter_name"),
             rs.getString("last_fee_month"), rs.getInt("sort_order"),
-            (Long) rs.getObject("entry_fee_account_id", Long.class), rs.getBoolean("transporter"));
+            (Long) rs.getObject("entry_fee_account_id", Long.class), rs.getBoolean("transporter"), rs.getString("memo"));
 
     private final JdbcClient jdbc;
 
@@ -50,10 +50,11 @@ public class MemberRepository {
         jdbc.sql("""
                 INSERT INTO member (member_no, name, address, farm_no, area_pyeong, crop, bank_name, bank_account,
                                     phone, status, joined_at, entry_fee_paid, transport_applied, transporter_name,
-                                    last_fee_month, sort_order, transporter)
+                                    last_fee_month, sort_order, transporter, memo)
                 VALUES (:no, :name, :address, :farmNo, :area, :crop, :bankName, :bankAccount,
-                        :phone, 'ACTIVE', :joinedAt, :entryFee, :transport, :transporterName, :lastFee, :sort, :isTransporter)
+                        :phone, 'ACTIVE', :joinedAt, :entryFee, :transport, :transporterName, :lastFee, :sort, :isTransporter, :memo)
                 """)
+                .param("memo", m.memo())
                 .param("no", m.memberNo()).param("name", m.name()).param("address", m.address())
                 .param("farmNo", m.farmNo()).param("area", m.areaPyeong()).param("crop", m.crop())
                 .param("bankName", m.bankName()).param("bankAccount", m.bankAccount()).param("phone", m.phone())
@@ -72,9 +73,10 @@ public class MemberRepository {
                        area_pyeong = :area, crop = :crop, bank_name = :bankName, bank_account = :bankAccount,
                        phone = :phone, joined_at = :joinedAt, entry_fee_paid = :entryFee,
                        transport_applied = :transport, transporter_name = :transporterName, transporter = :isTransporter,
-                       last_fee_month = :lastFee, sort_order = :sort
+                       last_fee_month = :lastFee, sort_order = :sort, memo = :memo
                  WHERE id = :id
                 """)
+                .param("memo", m.memo())
                 .param("no", m.memberNo()).param("name", m.name()).param("address", m.address())
                 .param("farmNo", m.farmNo()).param("area", m.areaPyeong()).param("crop", m.crop())
                 .param("bankName", m.bankName()).param("bankAccount", m.bankAccount()).param("phone", m.phone())

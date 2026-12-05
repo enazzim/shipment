@@ -55,10 +55,10 @@ export function MemberPage({ api }: { api: Api }) {
       {loadErr && <p className="bad" role="alert">회원 목록을 불러오지 못했습니다: {loadErr}</p>}
       <table className="list">
         <thead>
-          <tr><th>순서</th><th>번호</th><th>이름</th><th>상태</th><th>가입일</th><th>연락처</th><th>입회비</th><th>운송</th><th>회비 공제 월</th><th>입금계좌</th><th>관리</th></tr>
+          <tr><th>순서</th><th>번호</th><th>이름</th><th>상태</th><th>가입일</th><th>연락처</th><th>입회비</th><th>운송</th><th>회비 공제 월</th><th>입금계좌</th><th>비고</th><th>관리</th></tr>
         </thead>
         <tbody>
-          {list.length === 0 && !loadErr && <tr><td colSpan={11} className="empty">등록된 회원이 없습니다. “+ 신규 회원 등록”으로 시작하세요.</td></tr>}
+          {list.length === 0 && !loadErr && <tr><td colSpan={12} className="empty">등록된 회원이 없습니다. “+ 신규 회원 등록”으로 시작하세요.</td></tr>}
           {list.map((m, i) => (
             <tr key={m.id} className={m.status === 'WITHDRAWN' ? 'muted' : undefined}>
               <td className="act">
@@ -69,6 +69,7 @@ export function MemberPage({ api }: { api: Api }) {
               <td>{m.joinedAt}</td><td>{m.phone ?? ''}</td><td>{won(m.entryFeePaid)}</td>
               <td>{[m.transportApplied ? `이용 → ${m.transporterName ?? '담당 미정'}` : '', m.transporter ? '운송 담당' : ''].filter(Boolean).join(' · ')}</td>
               <td>{m.lastFeeMonth ?? ''}</td><td>{[m.bankName, m.bankAccount].filter(Boolean).join(' ')}</td>
+              <td className="memo-cell" title={m.memo ?? undefined}>{m.memo ?? ''}</td>
               <td className="act">
                 <button onClick={() => { setMsg(''); setMode({ kind: 'edit', member: m }); }}>수정</button>{' '}
                 {m.status === 'ACTIVE'
