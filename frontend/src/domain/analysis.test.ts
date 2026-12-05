@@ -48,6 +48,11 @@ describe('R1 공판장별 실적', () => {
     expect(m.rows[0].grades.map(g => g.grade)).toEqual(['특', '상']);
     expect([m.totalBoxes, m.totalAmount, m.averagePrice]).toEqual([170, 995000, 5852]);
   });
+  it('반장님이 정한 공판장 순서(marketSort)를 따르고, 없으면 공판장 번호 순', () => {
+    const reordered = F.map(f => ({ ...f, marketSort: f.marketId === 2 ? 1 : 2 }));   // 서울을 대구 앞으로
+    expect(marketsFrom(reordered, '2026-11-01', '2026-11-30').rows.map(r => r.market)).toEqual(['서울', '대구']);
+    expect(marketsFrom(F, '2026-11-01', '2026-11-30').rows.map(r => r.market)).toEqual(['대구', '서울']);
+  });
   it('기간 밖은 빈 결과, 잘못된 기간은 거부', () => {
     expect(marketsFrom(F, '2026-11-16', '2026-11-30')).toMatchObject({ rows: [], averagePrice: null });
     expect(msg(() => marketsFrom(F, '2026-12-01', '2026-11-01'))).toContain('앞입니다');

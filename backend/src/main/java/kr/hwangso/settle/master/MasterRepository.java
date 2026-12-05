@@ -84,7 +84,7 @@ public class MasterRepository {
     public record Market(long id, String name, boolean active) {}
 
     public List<Market> markets() {
-        return jdbc.sql("SELECT id, name, active FROM market ORDER BY id")
+        return jdbc.sql("SELECT id, name, active FROM market ORDER BY sort_order, id")
                 .query((rs, i) -> new Market(rs.getLong(1), rs.getString(2), rs.getBoolean(3))).list();
     }
 

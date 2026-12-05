@@ -86,6 +86,8 @@ export interface Api {
   saveReceiptCheck(r: CheckRules): Promise<CheckRules>;
   createMarket(i: { name: string; active?: boolean }): Promise<{ id: number }>;
   updateMarket(id: number, i: { name: string; active?: boolean }): Promise<void>;
+  /** 공판장 표시 순서를 한 칸 옮긴다(반장님이 정한다). markets() 와 시세·분석 화면의 공판장 순서가 이를 따른다 */
+  moveMarket(id: number, dir: 'up' | 'down'): Promise<void>;
   issuers(): Promise<Issuer[]>;
   createIssuer(i: IssuerInput): Promise<{ id: number }>;
   updateIssuer(id: number, i: IssuerInput): Promise<void>;
@@ -308,6 +310,7 @@ export const serverApi: Api = {
   saveReceiptCheck: r => http('PUT', '/api/master/receipt-check', r),
   createMarket: i => http('POST', '/api/markets', i),
   updateMarket: (id, i) => http('PUT', `/api/markets/${id}`, i),
+  moveMarket: (id, dir) => http('POST', `/api/markets/${id}/move` + q({ dir })),
   issuers: () => http('GET', '/api/issuers'),
   createIssuer: i => http('POST', '/api/issuers', i),
   updateIssuer: (id, i) => http('PUT', `/api/issuers/${id}`, i),
@@ -497,6 +500,7 @@ export function demoApi(): Api {
     inUse: receipts.some(r => (r.qty[code] ?? 0) > 0),
     openQtyLines: receipts.filter(r => r.status === 'OPEN' && (r.qty[code] ?? 0) > 0).length,
   });
+  const marketPos = (marketId: number) => { const i = MARKETS.findIndex(m => m.id === marketId); return i < 0 ? MARKETS.length : i; };
   const applyOutletOrder = (ids: number[]) => {
     const sorted = ids.map(id => OUTLETS.find(o => o.id === id)!);
     sorted.forEach((o, i) => { o.sortOrder = (i + 1) * 10; });
@@ -1003,6 +1007,12 @@ export function demoApi(): Api {
       if (MARKETS.some(x => x.name === name && x.id !== id)) throw new Error(`이미 같은 이름의 공판장이 있습니다: ${name}`);
       m.name = name; m.active = i.active ?? m.active;
     },
+    moveMarket: async (id, dir) => {
+      const i = MARKETS.findIndex(x => x.id === id);
+      if (i < 0) throw new Error(`공판장을 찾을 수 없습니다: ${id}`);
+      const j = dir === 'up' ? i - 1 : i + 1;
+      if (j >= 0 && j < MARKETS.length) [MARKETS[i], MARKETS[j]] = [MARKETS[j], MARKETS[i]];   // MARKETS 배열 순서가 곧 표시 순서
+    },
     issuers: async () => issuerRows.map(x => ({ ...x })),
     createIssuer: async i => {
       const name = cleanName(i.name, '발행 명의', 60);
@@ -1084,7 +1094,7 @@ export function demoApi(): Api {
       return Array.from({ length: n }, (_, i) => { const ws = addDays(end, -7 * i); return { weekStart: ws, prices: { ...(weekly.get(ws) ?? {}) } }; });
     },
     auctions: async (from, to) => auctions.filter(a => a.saleDate >= from && a.saleDate <= to)
-      .sort((a, b) => a.saleDate.localeCompare(b.saleDate) || (a.id ?? 0) - (b.id ?? 0))
+      .sort((a, b) => a.saleDate.localeCompare(b.saleDate) || marketPos(a.marketId) - marketPos(b.marketId) || (a.id ?? 0) - (b.id ?? 0))
       .map(a => ({ ...a, marketName: MARKETS.find(m => m.id === a.marketId)?.name })),
     averages: async (from, to) => {
       const byCode = new Map<string, { boxes: number; amount: number }[]>();
@@ -1226,7 +1236,7 @@ export function demoApi(): Api {
     ledgerSummary: async (date, accountId) => ledger.summary(date, accountId),
     analysisMarkets: async (from, to) => marketsFrom(auctions.map(a => {
       const o = OUTLETS.find(x => x.code === a.outletCode);
-      return { marketId: a.marketId, market: MARKETS.find(m => m.id === a.marketId)?.name ?? '', grade: o?.name ?? a.outletCode, gradeSort: o?.sortOrder ?? 0,
+      return { marketId: a.marketId, market: MARKETS.find(m => m.id === a.marketId)?.name ?? '', marketSort: marketPos(a.marketId), grade: o?.name ?? a.outletCode, gradeSort: o?.sortOrder ?? 0,
         saleDate: a.saleDate, boxes: a.boxes, amount: a.amount };
     }), from, to),
     analysisIncu: async (from, to, lag) => {

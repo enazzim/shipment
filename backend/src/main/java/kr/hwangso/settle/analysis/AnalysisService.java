@@ -40,7 +40,7 @@ public class AnalysisService {
                 SELECT m.id, m.name, o.name, SUM(ar.boxes), SUM(ar.amount)
                   FROM auction_result ar JOIN market m ON m.id = ar.market_id JOIN outlet_grade o ON o.id = ar.outlet_grade_id
                  WHERE ar.sale_date BETWEEN :f AND :t
-                 GROUP BY m.id, m.name, o.id, o.name, o.sort_order ORDER BY m.id, o.sort_order
+                 GROUP BY m.id, m.name, m.sort_order, o.id, o.name, o.sort_order ORDER BY m.sort_order, m.id, o.sort_order
                 """).param("f", from).param("t", to)
                 .query((rs, i) -> new Raw(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getLong(5))).list();
         Map<Long, List<Raw>> byMarket = new LinkedHashMap<>();

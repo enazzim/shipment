@@ -20,7 +20,7 @@ export function MarketsSection({ api }: { api: Api }) {
 
   return (
     <div>
-      <p className="hint">공판장은 대구·서울·진주·대전 등입니다. 시세 화면의 팩스 결과 입력에서 이 목록을 선택합니다.</p>
+      <p className="hint">공판장은 대구·서울·진주·대전 등입니다. 시세 화면의 팩스 결과 입력에서 이 목록을 선택합니다. 보이는 순서는 ▲▼로 바꿀 수 있고, 공판 결과 목록과 공판장별 실적도 이 순서를 따릅니다.</p>
       <div className="toolbar">
         <input aria-label="새 공판장 이름" placeholder="새 공판장 이름" value={name} onChange={e => setName(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') document.getElementById('market-add')?.click(); }} />
@@ -29,10 +29,14 @@ export function MarketsSection({ api }: { api: Api }) {
       </div>
       {err && <p className="bad" role="alert">{err}</p>}
       <table className="list left">
-        <thead><tr><th>이름</th><th>상태</th><th>관리</th></tr></thead>
+        <thead><tr><th>순서</th><th>이름</th><th>상태</th><th>관리</th></tr></thead>
         <tbody>
-          {list.map(m => (
+          {list.map((m, i) => (
             <tr key={m.id} className={m.active ? undefined : 'muted'}>
+              <td className="act">
+                <button aria-label={`${m.name} 위로`} disabled={i === 0} onClick={() => run(() => api.moveMarket(m.id, 'up'), `${m.name} 을(를) 위로 옮겼습니다`)}>▲</button>{' '}
+                <button aria-label={`${m.name} 아래로`} disabled={i === list.length - 1} onClick={() => run(() => api.moveMarket(m.id, 'down'), `${m.name} 을(를) 아래로 옮겼습니다`)}>▼</button>
+              </td>
               <td>
                 {editId === m.id
                   ? <input aria-label="공판장 이름" value={editName} autoFocus onChange={e => setEditName(e.target.value)} />

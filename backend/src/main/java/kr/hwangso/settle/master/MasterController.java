@@ -121,6 +121,12 @@ public class MasterController {
         admin.updateMarket(id, in);
     }
 
+    /** 공판장 표시 순서를 한 칸 위/아래로 옮긴다(반장님이 지정). 시세 입력 선택지·공판장별 실적 등 모든 목록이 이 순서를 따른다 */
+    @PostMapping("/markets/{id}/move")
+    public void moveMarket(@PathVariable long id, @RequestParam String dir) {
+        admin.moveMarket(id, dir);
+    }
+
     @PostMapping("/issuers")
     public Map<String, Long> createIssuer(@RequestBody MasterAdminService.IssuerInput in) {
         return Map.of("id", admin.createIssuer(in));

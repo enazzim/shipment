@@ -345,11 +345,27 @@ public class MasterAdminService {
         String name = cleanName(in == null ? null : in.name(), 40, "공판장 이름");
         ensureMarketNameFree(name, 0);
         var kh = new GeneratedKeyHolder();
-        jdbc.sql("INSERT INTO market (name, active) VALUES (:n, :a)")
-                .param("n", name).param("a", in.active() == null || in.active()).update(kh);
+        int sort = jdbc.sql("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM market").query(Integer.class).single();   // 새 공판장은 맨 끝
+        jdbc.sql("INSERT INTO market (name, active, sort_order) VALUES (:n, :a, :s)")
+                .param("n", name).param("a", in.active() == null || in.active()).param("s", sort).update(kh);
         long id = kh.getKey().longValue();
         audit.record("MARKET", id, "CREATE", null, Map.of("name", name));
         return id;
+    }
+
+    /** 공판장 표시 순서를 한 칸 옮긴다(사용 안 함 포함 전체 목록에서 이웃과 자리를 바꾸고 순번을 1부터 다시 매긴다). 반장님이 정한다 */
+    @Transactional
+    public void moveMarket(long id, String dir) {
+        if (!"up".equals(dir) && !"down".equals(dir)) throw new IllegalArgumentException("방향은 up 또는 down 이어야 합니다");
+        var ids = new java.util.ArrayList<>(jdbc.sql("SELECT id FROM market ORDER BY sort_order, id").query(Long.class).list());
+        int at = ids.indexOf(id);
+        if (at < 0) throw new IllegalArgumentException("공판장을 찾을 수 없습니다: " + id);
+        int to = "up".equals(dir) ? at - 1 : at + 1;
+        if (to >= 0 && to < ids.size()) java.util.Collections.swap(ids, at, to);
+        for (int k = 0; k < ids.size(); k++) {
+            jdbc.sql("UPDATE market SET sort_order = :s WHERE id = :id").param("s", k + 1).param("id", ids.get(k)).update();
+        }
+        audit.record("MARKET", id, "MOVE", null, Map.of("dir", dir));
     }
 
     @Transactional

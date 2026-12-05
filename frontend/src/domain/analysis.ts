@@ -63,18 +63,19 @@ export function checkLag(lag: number | null | undefined): number {
 
 // ───── R1 공판장별 실적 ─────
 
-export interface AuctionFact { marketId: number; market: string; grade: string; gradeSort: number; saleDate: string; boxes: number; amount: number }
+/** marketSort = 공판장 표시 순서(반장님이 정한 순서, 작을수록 앞). 없으면 공판장 id 순 */
+export interface AuctionFact { marketId: number; market: string; marketSort?: number; grade: string; gradeSort: number; saleDate: string; boxes: number; amount: number }
 
 export function marketsFrom(facts: AuctionFact[], from: string, to: string): Markets {
   checkPeriod(from, to);
-  const byMarket = new Map<number, { market: string; grades: Map<string, AuctionFact & { sort: number }> }>();
+  const byMarket = new Map<number, { market: string; sort: number; grades: Map<string, AuctionFact & { sort: number }> }>();
   for (const f of facts.filter(x => x.saleDate >= from && x.saleDate <= to)) {
-    const m = byMarket.get(f.marketId) ?? { market: f.market, grades: new Map() };
+    const m = byMarket.get(f.marketId) ?? { market: f.market, sort: f.marketSort ?? f.marketId, grades: new Map() };
     const g = m.grades.get(f.grade) ?? { ...f, boxes: 0, amount: 0, sort: f.gradeSort };
     g.boxes += f.boxes; g.amount += f.amount;
     m.grades.set(f.grade, g); byMarket.set(f.marketId, m);
   }
-  const rows: MarketRow[] = [...byMarket.entries()].sort((a, b) => a[0] - b[0]).map(([, m]) => {
+  const rows: MarketRow[] = [...byMarket.entries()].sort((a, b) => a[1].sort - b[1].sort || a[0] - b[0]).map(([, m]) => {
     const grades = [...m.grades.values()].sort((a, b) => a.sort - b.sort).map(g => ({ grade: g.grade, boxes: g.boxes, amount: g.amount, averagePrice: averagePrice(g.amount, g.boxes) }));
     const boxes = grades.reduce((s, g) => s + g.boxes, 0), amount = grades.reduce((s, g) => s + g.amount, 0);
     return { market: m.market, boxes, amount, averagePrice: averagePrice(amount, boxes), grades };

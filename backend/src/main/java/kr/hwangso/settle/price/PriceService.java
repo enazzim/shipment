@@ -118,7 +118,7 @@ public class PriceService {
                   JOIN market m ON m.id = a.market_id
                   JOIN outlet_grade o ON o.id = a.outlet_grade_id
                  WHERE a.sale_date BETWEEN :f AND :t
-                 ORDER BY a.sale_date, m.id, o.sort_order, a.id
+                 ORDER BY a.sale_date, m.sort_order, m.id, o.sort_order, a.id
                 """).param("f", from).param("t", to)
                 .query((rs, i) -> new Auction(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getLong(3),
                         rs.getString(4), rs.getString(5), rs.getInt(6), rs.getLong(7), rs.getLong(8), rs.getString(9)))
