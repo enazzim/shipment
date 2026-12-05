@@ -201,7 +201,7 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
             {pickedPreview && (
               <div className="panel">
                 <h3>{pickedPreview.memberNo}. {pickedPreview.memberName} 기타 공제</h3>
-                <MemberAdjust lines={pickedPreview.result.lines} opt={optOf(pickedPreview.memberId)} onChange={o => setOpt(pickedPreview.memberId, o)}
+                <MemberAdjust key={pickedPreview.memberId} lines={pickedPreview.result.lines} opt={optOf(pickedPreview.memberId)} onChange={o => setOpt(pickedPreview.memberId, o)}
                   defaultFee={chargeFee} defaultIncu={includeIncu} suppliesMenu={suppliesMenu}
                   feeText={feeText(pickedPreview.unpaidFeeMonths, pickedPreview.unpaidFeeAmount)} />
               </div>

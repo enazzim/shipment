@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { OutletLine } from '../../domain/types';
 import type { MemberOpt } from '../../domain/settlementFlow';
 import { won } from '../../domain/settlement';
@@ -29,6 +30,9 @@ export function MemberAdjust({ lines, opt, onChange, defaultFee, defaultIncu, su
   const setRow = (i: number, patch: Partial<MemberOpt['manual'][number]>) =>
     onChange({ ...opt, manual: opt.manual.map((r, k) => (k === i ? { ...r, ...patch } : r)) });
   const needReason = reasonAlways || opt.excluded.length > 0;
+  // 이 회원을 고르면(부모가 key 로 다시 만든다) 접힌 상태로 시작하고, 이미 제외한 등급이 있으면 펼쳐 둔다
+  const [open, setOpen] = useState(false);
+  const exceptionOpen = open || opt.excluded.length > 0;
 
   return (
     <div className="adjust">
@@ -38,13 +42,21 @@ export function MemberAdjust({ lines, opt, onChange, defaultFee, defaultIncu, su
       </div>
       {gradeCodes.length > 0 && (
         <div className="toolbar">
-          <span className="msg">수수료 제외(예외):</span>
-          {gradeCodes.map(([code, name]) => (
-            <label key={code} className="check">
-              <input type="checkbox" aria-label={`${name} 수수료 제외`} checked={opt.excluded.includes(code)}
-                onChange={e => onChange({ ...opt, excluded: e.target.checked ? [...opt.excluded, code] : opt.excluded.filter(x => x !== code) })} /> {name}
-            </label>
-          ))}
+          {/* 예외 처리는 드물어서 평소에는 접어 둔다. 이미 제외한 등급이 있으면 열어 둔다 */}
+          <button aria-expanded={exceptionOpen} disabled={opt.excluded.length > 0}
+            title={opt.excluded.length > 0 ? '체크한 등급을 모두 해제하면 닫을 수 있습니다' : undefined}
+            onClick={() => setOpen(!exceptionOpen)}>{exceptionOpen ? '수수료 예외 처리 닫기' : '수수료 예외 처리…'}</button>
+          {exceptionOpen && (
+            <>
+              <span className="msg">수수료 제외(예외):</span>
+              {gradeCodes.map(([code, name]) => (
+                <label key={code} className="check">
+                  <input type="checkbox" aria-label={`${name} 수수료 제외`} checked={opt.excluded.includes(code)}
+                    onChange={e => onChange({ ...opt, excluded: e.target.checked ? [...opt.excluded, code] : opt.excluded.filter(x => x !== code) })} /> {name}
+                </label>
+              ))}
+            </>
+          )}
         </div>
       )}
       <table className="form" aria-label="기타 공제">
@@ -52,7 +64,7 @@ export function MemberAdjust({ lines, opt, onChange, defaultFee, defaultIncu, su
         <tbody>
           {opt.manual.map((r, i) => (
             <tr key={i}>
-              <td><input aria-label={`기타 공제 ${i + 1} 사유`} value={r.memo} maxLength={200} placeholder="예: 파레트 대여비" onChange={e => setRow(i, { memo: e.target.value })} /></td>
+              <td><input className="txt" aria-label={`기타 공제 ${i + 1} 사유`} value={r.memo} maxLength={200} placeholder="예: 파레트 대여비" onChange={e => setRow(i, { memo: e.target.value })} /></td>
               <td><input inputMode="numeric" aria-label={`기타 공제 ${i + 1} 금액`} value={r.amount} onChange={e => setRow(i, { amount: e.target.value.replace(/[^0-9]/g, '') })} /></td>
               <td><button aria-label={`기타 공제 ${i + 1} 삭제`} onClick={() => onChange({ ...opt, manual: opt.manual.filter((_, k) => k !== i) })}>삭제</button></td>
             </tr>

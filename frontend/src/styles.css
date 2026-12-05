@@ -75,6 +75,8 @@ table.list td:nth-child(2) { text-align: left; }
 table.list thead th, table.form thead th { background: #f2f4f7; }
 table.form th { text-align: left; background: #fafafa; }
 table.form input { width: 8rem; text-align: right; }
+/* 글자(사유·이름 등)를 적는 칸은 숫자 칸과 달리 왼쪽 정렬로 넓게 */
+table.form input.txt { width: 100%; min-width: 18rem; box-sizing: border-box; text-align: left; }
 /* 체크박스·라디오는 글자 입력칸 폭(8rem)을 받지 않는다 — 받으면 체크박스 칸이 넓어져 다른 칸이 눌린다 */
 table.form input[type="checkbox"], table.form input[type="radio"], table.list input[type="checkbox"] { width: auto; padding: 0; margin: 0; vertical-align: middle; }
 tr.muted td { color: #9ca3af; }
