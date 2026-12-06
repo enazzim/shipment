@@ -27,6 +27,15 @@ const num = (s: string) => (s ? Number(s) : 0);
 /** 금액을 비우면 수량 × 단가 */
 export const resolveAmount = (d: LineDraft): number => (num(d.amount) > 0 ? num(d.amount) : num(d.boxes) * num(d.unitPrice));
 
+/**
+ * 수정 화면에서 단가를 바꾸면 금액을 수량 × 단가로 다시 계산한다(평균 시세는 금액으로 내므로 금액이 안 바뀌면 평균도 안 바뀐다).
+ * 단가를 지웠거나 수량이 비어 있으면 계산할 수 없으니 금액은 그대로 둔다. 금액은 이후에 직접 고칠 수 있다.
+ */
+export function withUnitPrice(d: LineDraft, unitPrice: string): LineDraft {
+  const boxes = num(d.boxes); const unit = num(unitPrice);
+  return { ...d, unitPrice, amount: boxes > 0 && unit > 0 ? String(boxes * unit) : d.amount };
+}
+
 /** 단가를 비우면 금액 ÷ 수량(반올림). 서버 AuctionRules 와 같은 정수 계산 */
 export function resolveUnitPrice(d: LineDraft): number {
   const boxes = num(d.boxes);

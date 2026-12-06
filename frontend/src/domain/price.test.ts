@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   amountDiffers, emptyLine, firstLineError, isBlankLine, missingWeekly, normalizeAuction, resolveAmount,
-  resolveUnitPrice, shiftWeek, totalsByCode, validateLine, validateWeeklyPrice, weekLabel, type LineDraft,
+  resolveUnitPrice, shiftWeek, totalsByCode, validateLine, validateWeeklyPrice, weekLabel, withUnitPrice, type LineDraft,
 } from './price';
 import { averagePrice } from './settlement';
 import { roundingRuleOf } from './master';
@@ -27,6 +27,41 @@ describe('팩스 한 줄: 금액·단가 채우기(서버 AuctionRules 와 같�
   it('빈 줄 판단', () => {
     expect(isBlankLine(emptyLine('SPECIAL'))).toBe(true);        // 등급만 미리 채워진 줄은 빈 줄
     expect(isBlankLine(L('SPECIAL', '1', ''))).toBe(false);
+  });
+});
+
+describe('수정 화면: 단가를 바꾸면 금액을 다시 계산', () => {
+  it('수량 × 단가로 금액이 바뀐다(옛 금액이 남아 있어도)', () => {
+    const r = withUnitPrice(L('SPECIAL', '10', '20000', '200000'), '21000');
+    expect(r).toMatchObject({ unitPrice: '21000', amount: '210000' });
+    expect(resolveAmount(r)).toBe(210_000);
+  });
+
+  it('입력 중에도 따라간다(한 글자씩 바뀔 때마다)', () => {
+    let d = L('SPECIAL', '3', '23147', '69441');
+    d = withUnitPrice(d, '2'); expect(d.amount).toBe('6');
+    d = withUnitPrice(d, '23'); expect(d.amount).toBe('69');
+    d = withUnitPrice(d, '23150'); expect(d.amount).toBe('69450');
+  });
+
+  it('단가를 지우거나 수량이 비어 있으면 금액은 그대로 둔다', () => {
+    expect(withUnitPrice(L('SPECIAL', '10', '20000', '200000'), '')).toMatchObject({ unitPrice: '', amount: '200000' });
+    expect(withUnitPrice(L('SPECIAL', '', '20000', '200000'), '21000')).toMatchObject({ unitPrice: '21000', amount: '200000' });
+    expect(withUnitPrice(L('SPECIAL', '10', '20000', '200000'), '0').amount).toBe('200000');
+  });
+
+  it('바꾼 뒤에도 금액을 직접 고칠 수 있다(금액이 기준)', () => {
+    const r = { ...withUnitPrice(L('SPECIAL', '3', '23147', '69441'), '23150'), amount: '69449' };
+    expect(resolveAmount(r)).toBe(69_449);
+    expect(amountDiffers(r)).toBe(false);   // 수량×단가(69,450)와 1원 차이 → 정상
+  });
+
+  it('바뀐 금액으로 평균 시세가 달라진다', () => {
+    const before = totalsByCode([{ outletCode: 'SPECIAL', boxes: 10, amount: 200_000 }]).get('SPECIAL')!;
+    const edited = withUnitPrice(L('SPECIAL', '10', '20000', '200000'), '21000');
+    const after = totalsByCode([{ outletCode: 'SPECIAL', boxes: 10, amount: resolveAmount(edited) }]).get('SPECIAL')!;
+    expect(before.amount / before.boxes).toBe(20_000);
+    expect(after.amount / after.boxes).toBe(21_000);
   });
 });
 

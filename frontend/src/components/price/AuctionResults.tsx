@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Api, Auction, Market } from '../../api/client';
 import type { Outlet } from '../../domain/types';
 import { errorMessage } from '../../domain/member';
-import { digits, totalsByCode, validateLine, type LineDraft } from '../../domain/price';
+import { digits, totalsByCode, validateLine, withUnitPrice, type LineDraft } from '../../domain/price';
 import { won } from '../../domain/settlement';
 
 // ───────────── 등급별 평균 시세 ─────────────
@@ -158,7 +158,7 @@ export function AuctionList({ api, outlets, grades, markets, from, to, version, 
                   {grades.map(g => <option key={g.code} value={g.code}>{g.name}</option>)}
                 </select></td>
                 <td><input inputMode="numeric" aria-label="수량" className="num" value={e.boxes} onChange={ev => setEdit({ ...e, boxes: digits(ev.target.value) })} /></td>
-                <td><input inputMode="numeric" aria-label="단가" className="num" value={e.unitPrice} onChange={ev => setEdit({ ...e, unitPrice: digits(ev.target.value) })} /></td>
+                <td><input inputMode="numeric" aria-label="단가" className="num" value={e.unitPrice} onChange={ev => setEdit({ ...e, ...withUnitPrice(e, digits(ev.target.value)) })} /></td>
                 <td><input inputMode="numeric" aria-label="금액" className="num" value={e.amount} onChange={ev => setEdit({ ...e, amount: digits(ev.target.value) })} /></td>
                 <td><input aria-label="메모" value={e.memo} onChange={ev => setEdit({ ...e, memo: ev.target.value })} /></td>
                 <td className="act">
