@@ -9,6 +9,11 @@ spring:
     url: jdbc:mariadb://127.0.0.1:3306/hwangso?useUnicode=true&characterEncoding=utf8
     username: hwangso
     password: ${HWANGSO_DB_PASSWORD:change-me}
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true        # 화면 파일(index.html 등)을 Edge 가 마음대로 오래 기억하지 않게 한다: 매번 서버에 새 버전인지 물어보고(변함없으면 304), 바뀌었으면 바로 새 화면을 받는다
   servlet:
     multipart:
       max-file-size: 25MB       # 영수증 사진(휴대폰 원본)

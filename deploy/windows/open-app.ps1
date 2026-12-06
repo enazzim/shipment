@@ -7,7 +7,10 @@
 #   Maximizing after launch (and enlarging an already-open small window) stays as a safety net.
 #
 # -Url / -UserDataDir / -TitleStart are only for testing (keep the source file ASCII only).
-param([string]$Url = 'http://127.0.0.1:18080/', [string]$UserDataDir = '', [string]$TitleStart = '')
+# The ?v=2 part: older versions sent no Cache-Control, so this dedicated Edge profile kept an old index.html (heuristic cache) and kept
+# showing the old screen after an update. A new address is a new cache entry, so the stale copy is skipped once; since v1.7.5 the server
+# sends Cache-Control: no-cache, so later updates show up at once. (Do not remove it just to tidy up the address.)
+param([string]$Url = 'http://127.0.0.1:18080/?v=2', [string]$UserDataDir = '', [string]$TitleStart = '')
 
 if ($UserDataDir -eq '') { $UserDataDir = Join-Path $env:LOCALAPPDATA 'HwangsoSettle\edge' }
 
