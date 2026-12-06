@@ -17,9 +17,10 @@ button, input, select { font: inherit; }
 .boot { padding: 2rem; }
 
 /* 창이 좁아도 메뉴 글자가 세로로 쪼개지지 않게: 글자는 줄바꿈하지 않고, 자리가 모자라면 메뉴 줄이 아래로 넘어간다 */
-header { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.5rem; padding: .6rem 1.2rem; background: #fff; border-bottom: 1px solid var(--line); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.5rem; padding: .6rem 1.2rem .2rem; background: #fff; }
 header strong { font-size: 1.1rem; color: var(--accent); white-space: nowrap; }
-nav { display: flex; flex-wrap: wrap; gap: .25rem; }
+/* 메뉴 줄만 화면 맨 위에 고정한다(제목 줄은 스크롤하면 올라간다). 표 머리글(z-index 3 이하)보다 위, 팝업(50)보다 아래 */
+nav { display: flex; flex-wrap: wrap; gap: .25rem; padding: .2rem 1.2rem .45rem; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
 nav button { border: 0; background: none; padding: .5rem .9rem; border-radius: 6px; cursor: pointer; font-size: 1rem; white-space: nowrap; flex: 0 0 auto; }
 @media (max-width: 1280px) { nav button { padding: .45rem .65rem; } header { gap: .3rem 1rem; } }
 nav button.on { background: var(--accent-weak); color: var(--accent); font-weight: 700; }
@@ -42,7 +43,7 @@ label.check { display: block; margin: .25rem 0; }
 .cols > div { min-width: 0; overflow-x: auto; }
 
 /* 엑셀형 그리드 */
-.xgrid { overflow: auto; max-height: calc(100vh - 190px); outline: none; background: #fff; border: 1px solid var(--line); user-select: none; }
+.xgrid { overflow: auto; max-height: calc(100vh - 220px); outline: none; background: #fff; border: 1px solid var(--line); user-select: none; }
 .xgrid:focus { box-shadow: 0 0 0 2px var(--accent-weak); }
 .xgrid table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; table-layout: fixed; }   /* 폭은 ExcelGrid 가 열 수에 맞춰 정한다 */
 .xgrid th, .xgrid td { border-right: 1px solid #e4e7ec; border-bottom: 1px solid #e4e7ec; padding: 0 .5rem; height: 30px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
