@@ -84,12 +84,12 @@ export default function App() {
     <div className="app">
       <header className="no-print">
         <strong>황소작목반 출하·정산</strong>
+        <nav>{TABS.filter(t => t.key !== 'incu' || supplies).map(t => (
+          <button key={t.key} className={t.key === tab ? 'on' : undefined} onClick={() => goTab(t.key)}>{t.label}</button>
+        ))}</nav>
         {api.demo && <span className="demo">데모 모드 — 서버 없이 실행 중(저장되지 않음)</span>}
         {auth.enabled && <button className="logout" onClick={() => void api.authLogout().then(refreshAuth)}>로그아웃</button>}
       </header>
-      <nav className="no-print">{TABS.filter(t => t.key !== 'incu' || supplies).map(t => (
-        <button key={t.key} className={t.key === tab ? 'on' : undefined} onClick={() => goTab(t.key)}>{t.label}</button>
-      ))}</nav>
       {warning && <p className="backup-warning no-print" role="alert">⚠ {warning} <button onClick={() => { setHelp(false); setTab('admin'); }}>관리 화면으로</button></p>}
       {!help && <div className="pagebar no-print"><button className="help-link" onClick={() => setHelp(true)}><span aria-hidden>?</span> 사용설명서</button></div>}
       {help && <main className="no-print"><HelpPage tab={tab} onBack={() => setHelp(false)} /></main>}
