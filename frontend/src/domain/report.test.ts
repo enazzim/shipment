@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averagePrice, byOutletFrom, checkPeriod, checkYear, detailFrom, yearlyFrom, type SettleFact } from './report';
+import { averagePrice, byOutletFrom, checkPeriod, checkYear, detailFrom, yearlyFrom, yearlyOutletsFrom, type SettleFact } from './report';
 
 const msg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
 
@@ -93,6 +93,48 @@ describe('회원별 연간 판매액', () => {
     const only = [fact({ id: 9, memberId: 3, receiptDate: '2026-11-11', totalBoxes: 5, lines: [EMART(5)] })];
     expect(yearlyFrom(only, 2026, false).rows).toEqual([]);
     expect(yearlyFrom(only, 2026, true).rows.length).toBe(1);
+  });
+});
+
+describe('월별 출고처·등급별 박스', () => {
+  const rowOf = (y: ReturnType<typeof yearlyOutletsFrom>, name: string) => y.rows.find(r => r.outlet === name);
+  it('이마트 제외: 쿠팡2 만 월별로 나오고 이마트 줄은 없음', () => {
+    const y = yearlyOutletsFrom(FACTS, 2026, false, null);
+    expect(y.rows.map(r => r.outlet)).toEqual(['쿠팡2']);
+    expect([rowOf(y, '쿠팡2')!.boxes[10], rowOf(y, '쿠팡2')!.boxes[11], rowOf(y, '쿠팡2')!.totalBoxes]).toEqual([14, 10, 24]);   // 11월 4+10, 12월 10
+    expect([y.memberId, y.memberNo, y.memberName]).toEqual([null, null, null]);
+  });
+  it('이마트 포함: 이마트 줄이 출고처 순서 맨 앞에 11월 14박스로 나옴', () => {
+    const y = yearlyOutletsFrom(FACTS, 2026, true, null);
+    expect(y.rows.map(r => r.outlet)).toEqual(['이마트', '쿠팡2']);
+    expect(rowOf(y, '이마트')!.boxes[10]).toBe(14);
+    expect(y.monthBoxes[10]).toBe(28);
+  });
+  it('검산: 전체 회원의 월별 합계는 연간 판매액의 월별 박스 합계와 같다(이마트 포함·제외 모두)', () => {
+    for (const nh of [false, true]) {
+      const o = yearlyOutletsFrom(FACTS, 2026, nh, null), y = yearlyFrom(FACTS, 2026, nh);
+      expect(o.monthBoxes).toEqual(y.monthBoxes);
+      expect(o.totalBoxes).toBe(y.totalBoxes);
+    }
+  });
+  it('회원 선택: 그 회원의 정산만, 합계는 그 회원의 월별 박스와 같다', () => {
+    const park = yearlyOutletsFrom(FACTS, 2026, false, 2, { memberNo: 2, memberName: '박농부' });
+    expect(park.rows.map(r => [r.outlet, r.boxes[10], r.totalBoxes])).toEqual([['쿠팡2', 10, 10]]);
+    expect([park.memberId, park.memberNo, park.memberName]).toEqual([2, 2, '박농부']);
+    const kim = yearlyOutletsFrom(FACTS, 2026, true, 1);
+    expect(kim.monthBoxes).toEqual(yearlyFrom(FACTS, 2026, true).rows.find(r => r.memberId === 1)!.boxes);
+  });
+  it('다른 해만 나오고, 자료 없는 해·회원은 빈 목록, 잘못된 연도는 거부', () => {
+    const y25 = yearlyOutletsFrom(FACTS, 2025, false, null);
+    expect(y25.rows.map(r => [r.outlet, r.boxes[11]])).toEqual([['쿠팡2', 2]]);
+    expect(yearlyOutletsFrom(FACTS, 2030, false, null)).toMatchObject({ rows: [], totalBoxes: 0 });
+    expect(yearlyOutletsFrom(FACTS, 2026, false, 99).rows).toEqual([]);
+    expect(msg(() => yearlyOutletsFrom(FACTS, 1999, false, null))).toContain('연도');
+  });
+  it('이마트만 입고한 회원은 이마트 제외 조회에서 빈 목록', () => {
+    const only = [fact({ id: 9, memberId: 3, receiptDate: '2026-11-11', totalBoxes: 5, lines: [EMART(5)] })];
+    expect(yearlyOutletsFrom(only, 2026, false, 3).rows).toEqual([]);
+    expect(yearlyOutletsFrom(only, 2026, true, 3).rows.map(r => r.outlet)).toEqual(['이마트']);
   });
 });
 

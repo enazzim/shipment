@@ -81,6 +81,32 @@ class ReportXlsxTest {
     }
 
     @Test
+    void yearlyOutletsHasOutletByMonthMatrixAndTotals() throws Exception {
+        long[] cp2 = new long[12], emart = new long[12], total = new long[12];
+        cp2[10] = 4; cp2[11] = 10; emart[10] = 14;
+        total[10] = 18; total[11] = 10;
+        var rows = List.of(new ReportService.OutletMonthRow(1, "이마트", "NH_DIRECT", emart, 14), new ReportService.OutletMonthRow(3, "쿠팡2", "DISTRIBUTOR_SETTLED", cp2, 14));
+        var y = new ReportService.YearlyOutlets(2026, true, 1L, 1, "김황소", rows, total, 28);
+        Sheet s = sheet(ReportXlsx.yearlyOutlets(y));
+        assertTrue(s.getRow(0).getCell(0).getStringCellValue().contains("1. 김황소"), "제목에 선택한 회원");
+        String head = "";
+        for (org.apache.poi.ss.usermodel.Cell c : s.getRow(3)) head += c.getStringCellValue() + "|";
+        assertTrue(head.startsWith("출고처|1월|2월|") && head.endsWith("|12월|연 박스|"), head);
+        assertEquals(14, numberAt(s, "이마트", 11), 0);    // 11월 열
+        assertEquals(10, numberAt(s, "쿠팡2", 12), 0);     // 12월 열
+        assertEquals(18, numberAt(s, "합계", 11), 0);
+        assertEquals(28, numberAt(s, "합계", 13), 0);
+    }
+
+    @Test
+    void yearlyOutletsTitleSaysAllMembersWhenNoMemberChosen() throws Exception {
+        var y = new ReportService.YearlyOutlets(2026, false, null, null, null, List.of(), new long[12], 0);
+        Sheet s = sheet(ReportXlsx.yearlyOutlets(y));
+        assertTrue(s.getRow(0).getCell(0).getStringCellValue().contains("전체 회원"));
+        assertEquals(0, numberAt(s, "합계", 13), 0);
+    }
+
+    @Test
     void byOutletMarksEmartWithoutAmount() throws Exception {
         var rows = List.of(new ReportService.OutletTotal("이마트", "NH_DIRECT", 14, null, 19000L),
                 new ReportService.OutletTotal("쿠팡2", "DISTRIBUTOR_SETTLED", 24, 324000L, 13500L));

@@ -23,6 +23,12 @@ export interface Yearly {
   year: number; includeNh: boolean; rows: YearRow[]; monthBoxes: number[]; monthAmounts: number[];
   totalBoxes: number; totalAmount: number; totalSortingFee: number;
 }
+/** 월별 출고처·등급별 박스: boxes 는 1월 ~ 12월의 환산 박스 */
+export interface OutletMonthRow { outlet: string; group: OutletGroup; boxes: number[]; totalBoxes: number }
+export interface YearlyOutlets {
+  year: number; includeNh: boolean; memberId: number | null; memberNo: number | null; memberName: string | null;
+  rows: OutletMonthRow[]; monthBoxes: number[]; totalBoxes: number;
+}
 export interface OutletTotal { outlet: string; group: OutletGroup; boxes: number; amount: number | null; averagePrice: number | null }
 export interface ByOutlet { from: string; to: string; rows: OutletTotal[]; totalBoxes: number; totalAmount: number }
 
@@ -97,6 +103,33 @@ export function yearlyFrom(facts: SettleFact[], yearIn: number, includeNh: boole
     year, includeNh, rows, monthBoxes, monthAmounts,
     totalBoxes: monthBoxes.reduce((s, v) => s + v, 0), totalAmount: monthAmounts.reduce((s, v) => s + v, 0),
     totalSortingFee: rows.reduce((s, r) => s + r.sortingFee, 0),
+  };
+}
+
+/**
+ * 연간 판매액의 월별 박스를 출고처·등급별로 나눈다(서버 ReportService.yearlyOutlets 와 같은 규칙).
+ * 월·이마트 제외 규칙은 yearlyFrom 과 같아 전체 회원이면 monthBoxes 가 그 표의 월별 박스 합계와 같다. memberId 가 null 이면 전체.
+ */
+export function yearlyOutletsFrom(facts: SettleFact[], yearIn: number, includeNh: boolean, memberId: number | null,
+                                  member?: { memberNo: number; memberName: string }): YearlyOutlets {
+  const year = checkYear(yearIn);
+  const map = new Map<string, { name: string; group: OutletGroup; sort: number; boxes: number[] }>();
+  for (const f of facts.filter(x => x.receiptDate.startsWith(`${year}-`) && (memberId == null || x.memberId === memberId))) {
+    const mon = Number(f.receiptDate.slice(5, 7)) - 1;
+    for (const l of f.lines) {
+      if (l.group === 'NH_DIRECT' && !includeNh) continue;
+      const cur = map.get(l.name) ?? { name: l.name, group: l.group, sort: l.sort, boxes: Array(12).fill(0) };
+      cur.boxes[mon] += l.boxes;
+      map.set(l.name, cur);
+    }
+  }
+  const rows: OutletMonthRow[] = [...map.values()].sort((a, b) => a.sort - b.sort)
+    .map(c => ({ outlet: c.name, group: c.group, boxes: c.boxes, totalBoxes: c.boxes.reduce((s, v) => s + v, 0) }))
+    .filter(r => r.totalBoxes !== 0);
+  const monthBoxes = Array.from({ length: 12 }, (_, i) => rows.reduce((s, r) => s + r.boxes[i], 0));
+  return {
+    year, includeNh, memberId, memberNo: memberId == null ? null : member?.memberNo ?? null, memberName: memberId == null ? null : member?.memberName ?? null,
+    rows, monthBoxes, totalBoxes: monthBoxes.reduce((s, v) => s + v, 0),
   };
 }
 

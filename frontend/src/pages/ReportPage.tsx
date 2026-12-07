@@ -3,7 +3,7 @@ import { reportXlsxUrl, type Api } from '../api/client';
 import type { Member } from '../domain/types';
 import { addDays, localToday } from '../domain/date';
 import { won } from '../domain/settlement';
-import { MONTH_LABELS, type ByOutlet, type Detail, type Season, type Yearly } from '../domain/report';
+import { MONTH_LABELS, type ByOutlet, type Detail, type Season, type Yearly, type YearlyOutlets } from '../domain/report';
 
 type Tab = 'detail' | 'yearly' | 'outlet' | 'season';
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
@@ -21,6 +21,8 @@ export function ReportPage({ api }: { api: Api }) {
   const [includeNh, setIncludeNh] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [yearly, setYearly] = useState<Yearly | null>(null);
+  const [outletMemberId, setOutletMemberId] = useState<number | ''>('');   // 월별 출고처 박스 표의 회원(''=전체)
+  const [yearlyOutlets, setYearlyOutlets] = useState<YearlyOutlets | null>(null);
   const [outlets, setOutlets] = useState<ByOutlet | null>(null);
   const [season, setSeason] = useState<Season | null>(null);
   const [error, setError] = useState('');
@@ -43,6 +45,17 @@ export function ReportPage({ api }: { api: Api }) {
     }
   }, [api, tab, memberId, from, to, year, includeNh]);
   useEffect(() => { void load(); }, [load]);
+
+  // 선택한 회원이 이 해(또는 이마트 제외 조건)에 자료가 없으면 전체로 본다
+  const outletMember: number | '' = yearly?.rows.some(r => r.memberId === outletMemberId) ? outletMemberId : '';
+  useEffect(() => {
+    if (tab !== 'yearly') return;
+    let alive = true;
+    api.yearlyOutlets(year, includeNh, outletMember === '' ? null : outletMember)
+      .then(v => { if (alive) setYearlyOutlets(v); })
+      .catch(e => { if (alive) { setYearlyOutlets(null); setError(msgOf(e)); } });
+    return () => { alive = false; };
+  }, [api, tab, year, includeNh, outletMember]);
 
   const xlsx = tab === 'detail' ? (memberId === '' ? null : reportXlsxUrl.detail(memberId, from, to))
     : tab === 'yearly' ? reportXlsxUrl.yearly(year, includeNh)
@@ -128,6 +141,28 @@ export function ReportPage({ api }: { api: Api }) {
               </tbody>
             </table>
           </div>
+
+          <h3>월별 출고처·등급별 박스 <small>{yearlyOutlets?.memberId != null ? `${yearlyOutlets.memberNo}. ${yearlyOutlets.memberName}` : '전체 회원'} · 환산 박스</small></h3>
+          <div className="toolbar no-print">
+            <label>회원 <select aria-label="출고처별 박스 회원" value={outletMember} onChange={e => setOutletMemberId(e.target.value === '' ? '' : Number(e.target.value))}>
+              <option value="">전체 회원</option>
+              {yearly.rows.map(r => <option key={r.memberId} value={r.memberId}>{r.memberNo}. {r.memberName}</option>)}
+            </select></label>
+            {canExport && <a className="btn" href={reportXlsxUrl.yearlyOutlets(year, includeNh, outletMember === '' ? null : outletMember)} download>이 표 엑셀 저장</a>}
+          </div>
+          <div className="scroll-x">
+            <table className="form yearly" aria-label="월별 출고처 박스">
+              <thead><tr><th>출고처</th>{MONTH_LABELS.map(m => <th key={m}>{m}</th>)}<th>연 박스</th></tr></thead>
+              <tbody>
+                {yearlyOutlets?.rows.map(r => (
+                  <tr key={r.outlet}><th>{r.outlet}</th>{r.boxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}<td className="num"><b>{won(r.totalBoxes)}</b></td></tr>
+                ))}
+                {yearlyOutlets && !yearlyOutlets.rows.length && <tr><td colSpan={14} className="empty">이 해에 확정된 정산이 없습니다</td></tr>}
+                {yearlyOutlets && <tr className="sum"><th>합계</th>{yearlyOutlets.monthBoxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}<td className="num">{won(yearlyOutlets.totalBoxes)}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <p className="hint">환산 박스(쿠팡 콘티 = 2박스) 기준입니다. 전체 회원을 고르면 합계 줄이 위 "월별 박스" 합계와 같습니다. 회원을 고르면 그 회원 한 사람의 월별 구성입니다.</p>
         </div>
       )}
 

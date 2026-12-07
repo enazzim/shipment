@@ -15,7 +15,7 @@ import {
   LedgerStore, MAX_RECEIPT_PHOTOS, type ReceiptImage, type Account, type AccountInput, type TransferInput, type EntryInput, type EntryList, type Summary as LedgerSummary, type TransportMonth, type WageMonth, type Worker, type WorkerInput,
 } from '../domain/ledger';
 import type { AuditPage, AuthStatus, BackupFile, BackupResult, BackupStatus, RestoreResult, Settings as BackupSettings } from '../domain/admin';
-import { byOutletFrom, detailFrom, seasonFrom, yearlyFrom, type ByOutlet, type Detail, type Season, type SettleFact, type Yearly } from '../domain/report';
+import { byOutletFrom, detailFrom, seasonFrom, yearlyFrom, yearlyOutletsFrom, type ByOutlet, type Detail, type Season, type SettleFact, type Yearly, type YearlyOutlets } from '../domain/report';
 import {
   MAX_BATCH_RECEIPTS, checkAuctionPeriod, checkExclusions, checkManual, checkOverrides, checkSettleDate, cleanReason, paidSoFar,
   reconcile, reconcileWarning, transferInfo,
@@ -148,6 +148,8 @@ export interface Api {
   /** 회원별 작기 요약(기간의 등급별 박스·판매금액·공제 항목별·입금액) */
   season(from: string, to: string): Promise<Season>;
   yearlySales(year: number, includeNh: boolean): Promise<Yearly>;
+  /** 연간 판매액의 월별 박스를 출고처·등급별로(환산 박스). memberId 가 null 이면 전체 회원 */
+  yearlyOutlets(year: number, includeNh: boolean, memberId: number | null): Promise<YearlyOutlets>;
   salesByOutlet(from: string, to: string): Promise<ByOutlet>;
   /** 원물 대조표: 정산 여부와 상관없이 입력된 입고 전체(선별 대기·미정산 포함). onlyIssues 면 확인이 필요한 건만 */
   /** 관리(F11): 로그인, 백업·복구, 변경 이력. 데모 모드에서는 로그인이 없고 백업·복구는 쓸 수 없다 */
@@ -269,6 +271,7 @@ export const reportXlsxUrl = {
   detail: (memberId: number, from: string, to: string) => '/api/reports/member-detail.xlsx' + q({ memberId, from, to }),
   season: (from: string, to: string) => '/api/reports/season.xlsx' + q({ from, to }),
   yearly: (year: number, includeNh: boolean) => '/api/reports/yearly.xlsx' + q({ year, includeNh }),
+  yearlyOutlets: (year: number, includeNh: boolean, memberId: number | null) => '/api/reports/yearly-outlets.xlsx' + q({ year, includeNh, ...(memberId != null ? { memberId } : {}) }),
   byOutlet: (from: string, to: string) => '/api/reports/by-outlet.xlsx' + q({ from, to }),
 };
 
@@ -375,6 +378,7 @@ export const serverApi: Api = {
   memberDetail: (memberId, from, to) => http('GET', '/api/reports/member-detail' + q({ memberId, from, to })),
   season: (from, to) => http('GET', '/api/reports/season' + q({ from, to })),
   yearlySales: (year, includeNh) => http('GET', '/api/reports/yearly' + q({ year, includeNh })),
+  yearlyOutlets: (year, includeNh, memberId) => http('GET', '/api/reports/yearly-outlets' + q({ year, includeNh, ...(memberId != null ? { memberId } : {}) })),
   salesByOutlet: (from, to) => http('GET', '/api/reports/by-outlet' + q({ from, to })),
   authStatus: () => http('GET', '/api/auth/status'),
   authSetup: async password => { await http('POST', '/api/auth/setup', { password }); },
@@ -1240,6 +1244,11 @@ export function demoApi(): Api {
     },
     season: async (from, to) => seasonFrom(demoFacts(), OUTLETS.filter(o => o.active).map(o => o.name), from, to),
     yearlySales: async (year, includeNh) => yearlyFrom(demoFacts(), year, includeNh),
+    yearlyOutlets: async (year, includeNh, memberId) => {
+      const m = memberId == null ? undefined : MEMBERS.find(x => x.id === memberId);
+      if (memberId != null && !m) throw new Error(`회원을 찾을 수 없습니다: ${memberId}`);
+      return yearlyOutletsFrom(demoFacts(), year, includeNh, memberId, m ? { memberNo: m.memberNo, memberName: m.name } : undefined);
+    },
     salesByOutlet: async (from, to) => byOutletFrom(demoFacts(), from, to),
     authStatus: async () => ({ enabled: false, configured: true, loggedIn: true }),
     authSetup: async () => { /* 데모 모드는 로그인이 없다 */ },

@@ -126,6 +126,56 @@ public class ReportService {
                 rows.stream().mapToLong(YearRow::sortingFee).sum());
     }
 
+    // ───── 월별 출고처·등급별 박스(연간 판매액 탭) ─────
+
+    /** boxes 는 1월 ~ 12월(길이 12)의 환산 박스 */
+    public record OutletMonthRow(long outletId, String outlet, String group, long[] boxes, long totalBoxes) {}
+
+    /** memberId 가 null 이면 전체 회원. monthBoxes 는 출고처 줄의 월별 합 */
+    public record YearlyOutlets(int year, boolean includeNh, Long memberId, Integer memberNo, String memberName,
+                                List<OutletMonthRow> rows, long[] monthBoxes, long totalBoxes) {}
+
+    /**
+     * 연간 판매액의 "월별 박스"를 출고처·등급별로 나눈 표. 월·이마트 제외 규칙은 {@link #yearly(int, boolean)} 와 같아서,
+     * 전체 회원이면 monthBoxes 가 그 표의 월별 박스 합계와 같다. 출고처는 번호로 묶고 지금 이름·정렬 순서로 보여 준다.
+     */
+    public YearlyOutlets yearlyOutlets(int yearIn, boolean includeNh, Long memberId) {
+        int year = ReportRules.checkYear(yearIn);
+        Member member = memberId == null ? null
+                : members.findById(memberId).orElseThrow(() -> new IllegalArgumentException("회원을 찾을 수 없습니다: " + memberId));
+        String sql = """
+                SELECT o.id, o.name, o.group_code, MONTH(r.receipt_date) AS mon, SUM(sl.boxes)
+                  FROM settlement_line sl
+                  JOIN settlement s ON s.id = sl.settlement_id
+                  JOIN receipt r ON r.id = s.receipt_id
+                  JOIN outlet_grade o ON o.id = sl.outlet_grade_id
+                 WHERE s.status = 'CONFIRMED' AND YEAR(r.receipt_date) = :y AND (:nh OR sl.group_code <> 'NH_DIRECT')
+                """ + (member == null ? "" : " AND s.member_id = :m ") + """
+                 GROUP BY o.id, o.name, o.group_code, o.sort_order, MONTH(r.receipt_date)
+                 ORDER BY o.sort_order, o.id, mon
+                """;
+        var spec = jdbc.sql(sql).param("y", year).param("nh", includeNh);
+        if (member != null) spec = spec.param("m", member.id());
+        Map<Long, OutletMonthRow> byOutlet = new LinkedHashMap<>();
+        spec.query((rs, i) -> {
+            OutletMonthRow row = byOutlet.computeIfAbsent(rs.getLong(1), k -> {
+                try { return new OutletMonthRow(rs.getLong(1), rs.getString(2), rs.getString(3), new long[12], 0); }
+                catch (java.sql.SQLException e) { throw new IllegalStateException(e); }
+            });
+            row.boxes()[rs.getInt(4) - 1] += rs.getLong(5);
+            return 0;
+        }).list();
+
+        List<OutletMonthRow> rows = byOutlet.values().stream()
+                .map(r -> new OutletMonthRow(r.outletId(), r.outlet(), r.group(), r.boxes(), Arrays.stream(r.boxes()).sum()))
+                .filter(r -> r.totalBoxes() != 0)
+                .toList();
+        long[] month = new long[12];
+        for (OutletMonthRow r : rows) for (int i = 0; i < 12; i++) month[i] += r.boxes()[i];
+        return new YearlyOutlets(year, includeNh, member == null ? null : member.id(), member == null ? null : member.memberNo(),
+                member == null ? null : member.name(), rows, month, Arrays.stream(month).sum());
+    }
+
     // ───── 회원별 작기 요약 ─────
 
     /** 공제 열: 정산서의 공제 유형 순서 */

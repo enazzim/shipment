@@ -60,6 +60,20 @@ public class ReportController {
         return xlsx("연간판매액_%d.xlsx".formatted(year), ReportXlsx.yearly(service.yearly(year, includeNh)));
     }
 
+    @GetMapping("/yearly-outlets")
+    public ReportService.YearlyOutlets yearlyOutlets(@RequestParam int year, @RequestParam(defaultValue = "false") boolean includeNh,
+                                                     @RequestParam(required = false) Long memberId) {
+        return service.yearlyOutlets(year, includeNh, memberId);
+    }
+
+    @GetMapping("/yearly-outlets.xlsx")
+    public ResponseEntity<byte[]> yearlyOutletsXlsx(@RequestParam int year, @RequestParam(defaultValue = "false") boolean includeNh,
+                                                    @RequestParam(required = false) Long memberId) {
+        var y = service.yearlyOutlets(year, includeNh, memberId);
+        String who = y.memberId() == null ? "전체" : "%02d_%s".formatted(y.memberNo(), safe(y.memberName()));
+        return xlsx("연간출고처별박스_%d_%s.xlsx".formatted(year, who), ReportXlsx.yearlyOutlets(y));
+    }
+
     @GetMapping("/by-outlet")
     public ReportService.ByOutlet byOutlet(@RequestParam @DateTimeFormat(pattern = ISO) LocalDate from,
                                            @RequestParam @DateTimeFormat(pattern = ISO) LocalDate to) {
