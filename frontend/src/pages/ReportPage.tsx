@@ -57,6 +57,17 @@ export function ReportPage({ api }: { api: Api }) {
     return () => { alive = false; };
   }, [api, tab, year, includeNh, outletMember]);
 
+  // 전체 회원일 때는 회원마다 출고처·등급별 월별 박스 표를 따로 보여준다
+  const [perMember, setPerMember] = useState<YearlyOutlets[]>([]);
+  useEffect(() => {
+    if (tab !== 'yearly' || outletMember !== '' || !yearly) { setPerMember([]); return; }
+    let alive = true;
+    Promise.all(yearly.rows.map(r => api.yearlyOutlets(year, includeNh, r.memberId)))
+      .then(v => { if (alive) setPerMember(v); })
+      .catch(e => { if (alive) { setPerMember([]); setError(msgOf(e)); } });
+    return () => { alive = false; };
+  }, [api, tab, year, includeNh, outletMember, yearly]);
+
   const xlsx = tab === 'detail' ? (memberId === '' ? null : reportXlsxUrl.detail(memberId, from, to))
     : tab === 'yearly' ? reportXlsxUrl.yearly(year, includeNh)
     : tab === 'season' ? reportXlsxUrl.season(from, to) : reportXlsxUrl.byOutlet(from, to);
@@ -150,6 +161,21 @@ export function ReportPage({ api }: { api: Api }) {
             </select></label>
             {canExport && <a className="btn" href={reportXlsxUrl.yearlyOutlets(year, includeNh, outletMember === '' ? null : outletMember)} download>이 표 엑셀 저장</a>}
           </div>
+          {outletMember === '' && perMember.filter(p => p.rows.length).map(p => (
+            <div key={p.memberId} className="scroll-x">
+              <h4>{p.memberNo}. {p.memberName}</h4>
+              <table className="form yearly" aria-label={`월별 출고처 박스 ${p.memberName}`}>
+                <thead><tr><th>출고처</th>{MONTH_LABELS.map(m => <th key={m}>{m}</th>)}<th>연 박스</th></tr></thead>
+                <tbody>
+                  {p.rows.map(r => (
+                    <tr key={r.outlet}><th>{r.outlet}</th>{r.boxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}<td className="num"><b>{won(r.totalBoxes)}</b></td></tr>
+                  ))}
+                  <tr className="sum"><th>합계</th>{p.monthBoxes.map((b, i) => <td key={i} className="num">{b ? won(b) : ''}</td>)}<td className="num">{won(p.totalBoxes)}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          ))}
+          {outletMember === '' && <h4>전체 회원 합계</h4>}
           <div className="scroll-x">
             <table className="form yearly" aria-label="월별 출고처 박스">
               <thead><tr><th>출고처</th>{MONTH_LABELS.map(m => <th key={m}>{m}</th>)}<th>연 박스</th></tr></thead>
@@ -162,7 +188,7 @@ export function ReportPage({ api }: { api: Api }) {
               </tbody>
             </table>
           </div>
-          <p className="hint">환산 박스(쿠팡 콘티 = 2박스) 기준입니다. 전체 회원을 고르면 합계 줄이 위 "월별 박스" 합계와 같습니다. 회원을 고르면 그 회원 한 사람의 월별 구성입니다.</p>
+          <p className="hint">환산 박스(쿠팡 콘티 = 2박스) 기준입니다. 전체 회원을 고르면 회원별 표가 차례로 나오고, 맨 아래 전체 회원 합계 줄이 위 "월별 박스" 합계와 같습니다. 회원을 고르면 그 회원 한 사람의 월별 구성입니다.</p>
         </div>
       )}
 
