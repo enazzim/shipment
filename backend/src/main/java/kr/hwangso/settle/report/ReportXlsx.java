@@ -218,32 +218,48 @@ public final class ReportXlsx {
     }
 
     public static byte[] yearlyOutlets(ReportService.YearlyOutlets y) {
+        return yearlyOutlets(y, List.of());
+    }
+
+    /** 전체 회원이면 perMember(회원별 표)를 차례로 쓰고, 맨 아래에 전체 합계 표를 붙인다. 회원 한 명이면 perMember 는 비운다. */
+    public static byte[] yearlyOutlets(ReportService.YearlyOutlets y, List<ReportService.YearlyOutlets> perMember) {
         try (Book b = new Book("월별 출고처 박스")) {
             String who = y.memberId() == null ? "전체 회원" : "%d. %s".formatted(y.memberNo(), y.memberName());
             b.title("월별 출고처·등급별 박스 — %d년 (%s)".formatted(y.year(), who), 14);
             b.note("선별일 기준 · 확정된 정산만 · 환산 박스(쿠팡 콘티 = 2박스)" + (y.includeNh() ? " · 이마트 포함" : " · 이마트 제외"));
             b.blank();
-            String[] h = new String[14];
-            h[0] = "출고처";
-            System.arraycopy(MONTHS, 0, h, 1, 12);
-            h[13] = "연 박스";
-            b.header(h);
-            for (var r : y.rows()) {
-                Row x = b.next();
-                b.cell(x, 0, r.outlet(), b.left);
-                for (int i = 0; i < 12; i++) b.num(x, 1 + i, r.boxes()[i], b.num);
-                b.num(x, 13, r.totalBoxes(), b.num);
+            for (var m : perMember) {
+                if (m.rows().isEmpty()) continue;
+                b.cell(b.next(), 0, "%d. %s".formatted(m.memberNo(), m.memberName()), b.left);
+                outletBlock(b, m);
+                b.blank();
             }
-            Row s = b.next();
-            b.cell(s, 0, "합계", b.sumText);
-            for (int i = 0; i < 12; i++) b.num(s, 1 + i, y.monthBoxes()[i], b.sumNum);
-            b.num(s, 13, y.totalBoxes(), b.sumNum);
+            if (!perMember.isEmpty()) b.cell(b.next(), 0, "전체 회원 합계", b.left);
+            outletBlock(b, y);
             int[] w = new int[14];
             w[0] = 16; for (int i = 1; i < 13; i++) w[i] = 11; w[13] = 14;
             return b.finish(14, w);
         } catch (IOException e) {
             throw new IllegalStateException("엑셀을 만들지 못했습니다: " + e.getMessage(), e);
         }
+    }
+
+    private static void outletBlock(Book b, ReportService.YearlyOutlets y) {
+        String[] h = new String[14];
+        h[0] = "출고처";
+        System.arraycopy(MONTHS, 0, h, 1, 12);
+        h[13] = "연 박스";
+        b.header(h);
+        for (var r : y.rows()) {
+            Row x = b.next();
+            b.cell(x, 0, r.outlet(), b.left);
+            for (int i = 0; i < 12; i++) b.num(x, 1 + i, r.boxes()[i], b.num);
+            b.num(x, 13, r.totalBoxes(), b.num);
+        }
+        Row s = b.next();
+        b.cell(s, 0, "합계", b.sumText);
+        for (int i = 0; i < 12; i++) b.num(s, 1 + i, y.monthBoxes()[i], b.sumNum);
+        b.num(s, 13, y.totalBoxes(), b.sumNum);
     }
 
     public static byte[] byOutlet(ReportService.ByOutlet o) {

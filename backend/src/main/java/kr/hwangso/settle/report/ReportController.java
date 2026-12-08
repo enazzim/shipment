@@ -71,7 +71,9 @@ public class ReportController {
                                                     @RequestParam(required = false) Long memberId) {
         var y = service.yearlyOutlets(year, includeNh, memberId);
         String who = y.memberId() == null ? "전체" : "%02d_%s".formatted(y.memberNo(), safe(y.memberName()));
-        return xlsx("연간출고처별박스_%d_%s.xlsx".formatted(year, who), ReportXlsx.yearlyOutlets(y));
+        var per = memberId != null ? java.util.List.<ReportService.YearlyOutlets>of()
+                : service.yearly(year, includeNh).rows().stream().map(r -> service.yearlyOutlets(year, includeNh, r.memberId())).toList();
+        return xlsx("연간출고처별박스_%d_%s.xlsx".formatted(year, who), ReportXlsx.yearlyOutlets(y, per));
     }
 
     @GetMapping("/by-outlet")

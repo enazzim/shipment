@@ -107,6 +107,24 @@ class ReportXlsxTest {
     }
 
     @Test
+    void yearlyOutletsAllMembersWritesEachMemberThenTotal() throws Exception {
+        long[] a = new long[12], b2 = new long[12], tot = new long[12];
+        a[10] = 5; b2[10] = 7; tot[10] = 12;
+        var kim = new ReportService.YearlyOutlets(2026, false, 1L, 1, "김황소",
+                List.of(new ReportService.OutletMonthRow(3, "쿠팡2", "DISTRIBUTOR_SETTLED", a, 5)), a, 5);
+        var park = new ReportService.YearlyOutlets(2026, false, 2L, 2, "박농부",
+                List.of(new ReportService.OutletMonthRow(3, "쿠팡2", "DISTRIBUTOR_SETTLED", b2, 7)), b2, 7);
+        var all = new ReportService.YearlyOutlets(2026, false, null, null, null,
+                List.of(new ReportService.OutletMonthRow(3, "쿠팡2", "DISTRIBUTOR_SETTLED", tot, 12)), tot, 12);
+        Sheet s = sheet(ReportXlsx.yearlyOutlets(all, List.of(kim, park)));
+        StringBuilder col0 = new StringBuilder();
+        for (Row r : s) if (r.getCell(0) != null) col0.append(r.getCell(0).getStringCellValue()).append('|');
+        String t = col0.toString();
+        assertTrue(t.indexOf("1. 김황소") < t.indexOf("2. 박농부") && t.indexOf("2. 박농부") < t.indexOf("전체 회원 합계"), t);
+        assertEquals(3, t.split("쿠팡2", -1).length - 1);
+    }
+
+    @Test
     void byOutletMarksEmartWithoutAmount() throws Exception {
         var rows = List.of(new ReportService.OutletTotal("이마트", "NH_DIRECT", 14, null, 19000L),
                 new ReportService.OutletTotal("쿠팡2", "DISTRIBUTOR_SETTLED", 24, 324000L, 13500L));
