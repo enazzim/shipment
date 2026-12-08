@@ -23,7 +23,8 @@ function image(name, caption) {
   const f = path.join(imgDir, name + '.png');
   if (!fs.existsSync(f)) return [];
   // 1280×760 화면 그림을 본문 폭(약 16.5cm)에 맞춘다
-  const w = 620, h = Math.round(620 * (name === 'receipt' ? 760 / 1280 : 760 / 1280));
+  const png = fs.readFileSync(f);   // 그림마다 세로 길이가 다를 수 있어 PNG 머리의 가로·세로로 비율을 정한다
+  const w = 620, h = Math.round(620 * png.readUInt32BE(20) / png.readUInt32BE(16));
   return [
     new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 80, after: 40 }, keepNext: true,
       children: [new ImageRun({ type: 'png', data: fs.readFileSync(f), transformation: { width: w, height: h },
