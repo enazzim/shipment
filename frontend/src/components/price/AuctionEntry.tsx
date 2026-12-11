@@ -86,7 +86,7 @@ export function AuctionEntry({ api, grades, markets, onSaved }: Props) {
         </select></label>
       </div>
       <table className="form fax">
-        <thead><tr><th>등급</th><th title="아직 정산하지 않은 선별 건의 박스 수(참고)">미정산 선별</th><th>수량</th><th>단가</th><th>금액(비우면 수량×단가)</th><th>확인</th><th></th></tr></thead>
+        <thead><tr><th>등급</th><th className="ref" title="아직 정산하지 않은 선별 건의 박스 수(참고)">미정산 선별</th><th>수량</th><th>단가</th><th>금액(비우면 수량×단가)</th><th>확인</th><th></th></tr></thead>
         <tbody>
           {lines.map((l, i) => {
             const blank = isBlankLine(l);

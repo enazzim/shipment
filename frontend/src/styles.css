@@ -138,11 +138,12 @@ p.summary { margin: .3rem 0; }
 /* 시세 */
 .datebar { padding-bottom: .4rem; border-bottom: 1px solid var(--line); margin-bottom: .6rem; }
 table.fax td { padding: .2rem .35rem; }
-table.fax input { width: 6.2rem; }
+table.fax input { width: 4.8rem; }
 table.fax select { padding: .25rem .3rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: inherit; }
-table.fax td.chk { min-width: 9rem; text-align: left; font-size: .9rem; color: var(--muted); }
+table.fax td.chk { min-width: 6rem; text-align: left; font-size: .9rem; color: var(--muted); }
 table.fax td.act { white-space: nowrap; }
-table.fax td.ref { text-align: right; white-space: nowrap; color: var(--muted); font-size: .9rem; }
+table.fax td.ref { text-align: right; white-space: nowrap; color: var(--muted); font-size: .9rem; padding: .2rem .25rem; }
+table.fax th.ref { white-space: nowrap; font-size: .85rem; padding: .3rem .3rem; }
 table.fax td.act button { padding: .2rem .55rem; }
 table.fax tfoot th, table.fax tfoot td { background: #f2f4f7; font-weight: 700; text-align: right; }
 .warn { color: #b45309; }
