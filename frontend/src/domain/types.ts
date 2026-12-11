@@ -235,6 +235,9 @@ export interface PendingReceipt {
   memo: string;
 }
 
+/** 공판장 등급별 미정산 선별 박스(공판 결과 입력 화면의 참고 표시). since = 가장 이른 미정산 선별일 */
+export interface MarketPending { outletCode: string; boxes: number; since: string }
+
 /** 이 입고의 앞선 확정 정산. 재정산 화면이 이전 입금액·이미 보낸 금액을 보여 주는 데 쓴다. */
 export interface PreviousSettlement {
   settlementId: number;

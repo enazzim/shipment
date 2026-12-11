@@ -29,6 +29,12 @@ public class SettlementController {
         return service.held();
     }
 
+    /** 공판장 등급별 미정산 선별 박스(시세 화면 공판 결과 입력의 참고 표시) */
+    @GetMapping("/market-pending")
+    public List<SettlementService.MarketPending> marketPending() {
+        return service.marketPending();
+    }
+
     /** 저장하지 않고 계산만(정산 화면 미리보기) */
     @PostMapping("/preview")
     public SettlementService.Preview preview(@RequestBody SettlementService.PreviewRequest req) {

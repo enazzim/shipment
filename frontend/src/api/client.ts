@@ -1,6 +1,6 @@
 import type {
   GridRow, Issuer, IssuerInput, MasterSettings, Member, MemberHistory, MemberImportOptions, MemberImportResult, MemberInput, Outlet, OutletAdmin, OutletInput,
-  PendingReceipt, Preview, RateInput, RateMeta, RateRow, ReceiptDay, ReceiptGrid, ExtraDeduction, StatusChangeReq, WithdrawCheck,
+  PendingReceipt, MarketPending, Preview, RateInput, RateMeta, RateRow, ReceiptDay, ReceiptGrid, ExtraDeduction, StatusChangeReq, WithdrawCheck,
   BatchConfirm, BatchPreview, BatchRequest, SettlementListed, TransferRow,
 } from '../domain/types';
 import { docFromPreview, statementNote, type StatementDoc } from '../domain/statement';
@@ -131,6 +131,8 @@ export interface Api {
   pending(): Promise<PendingReceipt[]>;
   /** 쿠팡 입금이 기록되지 않아 이번 정산에서 빠지는 선별 건(F13) */
   heldReceipts(): Promise<HeldReceipt[]>;
+  /** 공판장 등급별 미정산 선별 박스(시세 화면 공판 결과 입력의 참고 표시) */
+  marketPending(): Promise<MarketPending[]>;
   /** F13 출하 줄(이마트·쿠팡). 출하일이 기간 안인 것, 출하일·출고처·회원 순서 */
   shipmentLines(from: string, to: string): Promise<ShipLine[]>;
   shipmentChangeDate(lines: LineKey[], shipDate: string): Promise<void>;
@@ -383,6 +385,7 @@ export const serverApi: Api = {
   averages: (from, to) => http('GET', '/api/prices/average' + q({ from, to })),
   pending: () => http('GET', '/api/settlements/pending'),
   heldReceipts: () => http('GET', '/api/settlements/held'),
+  marketPending: () => http('GET', '/api/settlements/market-pending'),
   shipmentLines: (from, to) => http('GET', '/api/shipments/lines' + q({ from, to })),
   shipmentChangeDate: async (lines, shipDate) => { await http('PUT', '/api/shipments/ship-date', { lines, shipDate }); },
   shipmentPayments: (from, to) => http('GET', '/api/shipments/payments' + q({ from, to })),
@@ -1234,6 +1237,15 @@ export function demoApi(): Api {
       const idx = auctions.findIndex(a => a.id === id);
       if (idx < 0) throw new Error(`공판 결과를 찾을 수 없습니다: ${id}`);
       auctions.splice(idx, 1);
+    },
+    marketPending: async () => {
+      const out: MarketPending[] = [];
+      for (const o of OUTLETS.filter(x => x.group === 'MARKET_GRADE')) {
+        const open = receipts.filter(r => r.status === 'OPEN' && (r.qty[o.code] ?? 0) > 0);
+        const boxes = open.reduce((t, r) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
+        if (boxes > 0) out.push({ outletCode: o.code, boxes, since: open.map(r => r.date).sort()[0] });
+      }
+      return out;
     },
     heldReceipts: async () => {
       const unpaid = ship.unpaidByReceipt();

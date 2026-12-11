@@ -142,6 +142,24 @@ public class SettlementService {
                 .list();
     }
 
+    /** 공판장 등급별 미정산 선별 박스(공판 결과 입력 화면의 참고 표시). since = 가장 이른 미정산 선별일 */
+    public record MarketPending(String outletCode, long boxes, LocalDate since) {}
+
+    /** 아직 정산되지 않은(OPEN) 선별 건의 공판장 등급 수량. 쿠팡 입금 대기로 빠진 건도 미정산이므로 포함한다. */
+    public List<MarketPending> marketPending() {
+        return jdbc.sql("""
+                SELECT o.code, SUM(rl.input_qty * o.boxes_per_unit), MIN(r.receipt_date)
+                  FROM receipt r
+                  JOIN receipt_line rl ON rl.receipt_id = r.id
+                  JOIN outlet_grade o ON o.id = rl.outlet_grade_id
+                 WHERE r.status = 'OPEN' AND o.group_code = 'MARKET_GRADE'
+                 GROUP BY o.code
+                HAVING SUM(rl.input_qty * o.boxes_per_unit) > 0
+                """)
+                .query((rs, i) -> new MarketPending(rs.getString(1), rs.getLong(2), rs.getDate(3).toLocalDate()))
+                .list();
+    }
+
     /** 새 정산(재정산이 아닌)에 쿠팡 입금이 안 된 콘티가 든 선별 건이 있으면 거부한다. 입금을 기록한 뒤 정산하도록 안내한다. */
     private void assertCoupangPaid(List<Long> receiptIds) {
         List<String> held = jdbc.sql("""

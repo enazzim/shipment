@@ -79,6 +79,14 @@ describe('출하·쿠팡 입금 시연 모드(서버와 같은 시나리오)', (
     expect(await api.shipmentPayments('2026-12-01', '2026-12-31')).toMatchObject([{ id: r.id, amount: 50000, conti: 5, expectedAmount: 135000, locked: false }]);
   });
 
+  it('공판 결과 입력 화면의 참고값: 미정산 선별의 공판장 등급 박스만 센다(쿠팡·이마트 제외)', async () => {
+    const api = await setup();
+    expect((await api.marketPending()).filter(p => p.outletCode === 'A_SPECIAL')).toEqual([{ outletCode: 'A_SPECIAL', boxes: 5, since: '2026-12-08' }]);
+    expect((await api.marketPending()).map(p => p.outletCode)).not.toContain('CP2');
+    await api.saveGrid('2026-12-07', 1, [{ memberId: 2, packingBoxes: 0, qty: { A_SPECIAL: 3 } }]);
+    expect((await api.marketPending()).find(p => p.outletCode === 'A_SPECIAL')).toEqual({ outletCode: 'A_SPECIAL', boxes: 8, since: '2026-12-07' });
+  });
+
   it('이마트와 이미 지급한 콘티는 입금 대상이 아니다', async () => {
     const api = await setup();
     const ls = await lines(api), emart = ls.find(l => l.outletCode === 'EMART')!, cp2 = ls.find(l => l.outletCode === 'CP2')!;

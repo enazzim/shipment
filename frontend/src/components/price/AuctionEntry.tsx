@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Api, Auction, Market } from '../../api/client';
-import type { Outlet } from '../../domain/types';
+import type { MarketPending, Outlet } from '../../domain/types';
 import { localToday } from '../../domain/date';
 import { errorMessage } from '../../domain/member';
 import {
@@ -31,6 +31,11 @@ export function AuctionEntry({ api, grades, markets, onSaved }: Props) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+  // 아직 정산되지 않은 선별 건의 등급별 박스(참고 표시). 못 불러와도 입력에는 지장이 없다.
+  const [pending, setPending] = useState<MarketPending[]>([]);
+  useEffect(() => { api.marketPending().then(setPending).catch(() => setPending([])); }, [api]);
+  const pendingOf = (code: string) => pending.find(p => p.outletCode === code);
+  const since = pending.map(p => p.since).sort()[0];
 
   const gradeKey = grades.map(g => g.code).join(',');
   useEffect(() => { setLines(grades.map(g => emptyLine(g.code))); }, [gradeKey]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -81,7 +86,7 @@ export function AuctionEntry({ api, grades, markets, onSaved }: Props) {
         </select></label>
       </div>
       <table className="form fax">
-        <thead><tr><th>등급</th><th>수량</th><th>단가</th><th>금액(비우면 수량×단가)</th><th>확인</th><th></th></tr></thead>
+        <thead><tr><th>등급</th><th title="아직 정산하지 않은 선별 건의 박스 수(참고)">미정산 선별</th><th>수량</th><th>단가</th><th>금액(비우면 수량×단가)</th><th>확인</th><th></th></tr></thead>
         <tbody>
           {lines.map((l, i) => {
             const blank = isBlankLine(l);
@@ -92,6 +97,11 @@ export function AuctionEntry({ api, grades, markets, onSaved }: Props) {
                   <select aria-label={`${i + 1}번째 줄 등급`} value={l.outletCode} onChange={e => setLine(i, { outletCode: e.target.value })}>
                     {grades.map(g => <option key={g.code} value={g.code}>{g.name}</option>)}
                   </select>
+                </td>
+                <td className="ref">
+                  {/* 같은 등급 줄이 여러 개여도 첫 줄에만 보여 준다 */}
+                  {lines.findIndex(x => x.outletCode === l.outletCode) === i && pendingOf(l.outletCode) &&
+                    <span title={`가장 이른 미정산 선별일 ${pendingOf(l.outletCode)!.since}`}>{won(pendingOf(l.outletCode)!.boxes)}박스</span>}
                 </td>
                 {(['boxes', 'unitPrice', 'amount'] as const).map(k => (
                   <td key={k}>
@@ -113,12 +123,13 @@ export function AuctionEntry({ api, grades, markets, onSaved }: Props) {
           })}
         </tbody>
         <tfoot>
-          <tr><th>합계</th><td>{totalBoxes ? won(totalBoxes) : ''}</td><td></td><td>{totalAmount ? won(totalAmount) : ''}</td><td colSpan={2}></td></tr>
+          <tr><th>합계</th><td>{pending.length ? `${won(pending.reduce((t, p) => t + p.boxes, 0))}박스` : ''}</td><td>{totalBoxes ? won(totalBoxes) : ''}</td><td></td><td>{totalAmount ? won(totalAmount) : ''}</td><td colSpan={2}></td></tr>
         </tfoot>
       </table>
       <div className="toolbar">
         <button ref={saveBtn} className="primary" disabled={saving} onClick={save}>{saving ? '저장 중…' : '공판 결과 저장'}</button>
         <span className="msg">수량·단가·금액이 비어 있는 줄은 저장하지 않습니다.</span>
+        {since && <span className="msg">'미정산 선별'은 아직 정산하지 않은 선별분 전체(가장 이른 선별일 {since})의 공판장 등급별 박스입니다. 공판장별로 나누지 않은 합계이며 입력값과 자동으로 맞추지는 않습니다.</span>}
       </div>
       {err && <p className="bad" role="alert">{err}</p>}
       {msg && <p className="ok" role="status">{msg}</p>}
