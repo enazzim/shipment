@@ -112,7 +112,7 @@ function EntriesTab({ api, run }: { api: Api; run: Run }) {
         <b>영수증 사진</b> <span className="msg">(선택 · 여러 장 · 휴대폰 사진을 그대로 올려도 됩니다)</span>
         {editing == null ? <PendingPhotos files={newPhotos} onChange={setNewPhotos} /> : <ReceiptPhotos api={api} entryId={editing} onChanged={() => setVersion(v => v + 1)} />}
       </div>
-      <p className="hint no-print">월급·운송비는 각 화면에서 지급하면 여기에도 자동으로 지출로 기록됩니다(고치거나 지울 수 없고, 지급을 취소하면 함께 사라집니다). 통장을 비우면 기본 통장(법인통장)에 기록합니다.</p>
+      <p className="hint no-print">월급·운송비는 각 화면에서 지급하면 여기에도 자동으로 지출로, 쿠팡 입금은 '출하·쿠팡입금' 화면에서 기록하면 자동으로 수입(정산 대금 입금)으로 기록됩니다(고치거나 지울 수 없고, 지급·입금을 취소하면 함께 사라집니다). 통장을 비우면 기본 통장(법인통장)에 기록합니다.</p>
       <div className="toolbar no-print">
         <label>조회 <input type="date" aria-label="장부 시작일" value={from} onChange={e => setFrom(e.target.value)} /> ~ <input type="date" aria-label="장부 종료일" value={to} onChange={e => setTo(e.target.value)} /></label>
         <label>통장 <AccountSelect accounts={accounts} value={accFilter} onChange={setAccFilter} label="장부 통장 필터" all="전체 통장" /></label>
