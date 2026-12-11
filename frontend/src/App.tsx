@@ -4,6 +4,7 @@ import { connectApi } from './api/client';
 import { ReceiptPage } from './pages/ReceiptPage';
 import { PricePage } from './pages/PricePage';
 import { SettlementPage } from './pages/SettlementPage';
+import { ShipmentPage } from './pages/ShipmentPage';
 import { MemberPage } from './pages/MemberPage';
 import { MasterPage } from './pages/MasterPage';
 import { ReportPage } from './pages/ReportPage';
@@ -19,6 +20,7 @@ import { backupWarning, type AuthStatus } from './domain/admin';
 const TABS = [
   { key: 'receipt', label: '선별 입력' },
   { key: 'price', label: '시세' },
+  { key: 'shipment', label: '출하·쿠팡입금' },
   { key: 'settle', label: '정산' },
   { key: 'incu', label: '소모품' },
   { key: 'report', label: '조회' },
@@ -97,6 +99,7 @@ export default function App() {
         {tab === 'receipt' && <ReceiptPage api={api} onDirtyChange={onReceiptDirty} />}
         {tab === 'price' && <PricePage api={api} />}
         {tab === 'settle' && <SettlementPage api={api} suppliesMenu={supplies} />}
+        {tab === 'shipment' && <ShipmentPage api={api} />}
         {tab === 'incu' && supplies && <IncuPage api={api} />}
         {tab === 'report' && <ReportPage api={api} />}
         {tab === 'analysis' && <AnalysisPage api={api} suppliesMenu={supplies} />}

@@ -5,6 +5,9 @@ import type {
 } from '../domain/types';
 import { docFromPreview, statementNote, type StatementDoc } from '../domain/statement';
 import {
+  ShipmentStore, type CoupangPayment, type HeldReceipt, type LineKey, type PaymentInput as ShipPaymentInput, type Registered as ShipRegistered, type ShipLine,
+} from '../domain/shipment';
+import {
   IncuStore, type IncuOverview, type IncuPrice, type Issue, type IssueInput, type ItemInput, type Payment, type PaymentInput,
   type PriceInput, type Purchase, type PurchaseInput, type Stocktake, type StocktakeInput,
 } from '../domain/incu';
@@ -126,6 +129,15 @@ export interface Api {
   /** 기간 내 공판 결과의 등급별 평균 시세(정산이 쓰는 값과 같은 계산) */
   averages(from: string, to: string): Promise<Record<string, number>>;
   pending(): Promise<PendingReceipt[]>;
+  /** 쿠팡 입금이 기록되지 않아 이번 정산에서 빠지는 선별 건(F13) */
+  heldReceipts(): Promise<HeldReceipt[]>;
+  /** F13 출하 줄(이마트·쿠팡). 출하일이 기간 안인 것, 출하일·출고처·회원 순서 */
+  shipmentLines(from: string, to: string): Promise<ShipLine[]>;
+  shipmentChangeDate(lines: LineKey[], shipDate: string): Promise<void>;
+  /** 입금일이 기간 안인 쿠팡 입금 기록 */
+  shipmentPayments(from: string, to: string): Promise<CoupangPayment[]>;
+  shipmentRegisterPayment(input: ShipPaymentInput): Promise<ShipRegistered>;
+  shipmentCancelPayment(id: number): Promise<void>;
   preview(req: PreviewRequest): Promise<Preview>;
   confirm(req: PreviewRequest): Promise<{ settlementId: number }>;
   /** 일괄 정산 미리보기: 등급별 평균 시세·선별/판매 수량 대조·전 회원 정산 결과(저장하지 않음) */
@@ -282,6 +294,12 @@ export const ledgerXlsxUrl = {
   summary: (date: string, accountId?: number) => '/api/ledger/summary.xlsx' + q({ date, ...(accountId ? { accountId } : {}) }),
 };
 
+/** 출하 내역·쿠팡 미지급 엑셀 내려받기 주소(F13) */
+export const shipmentXlsxUrl = {
+  lines: (from: string, to: string) => '/api/shipments/lines.xlsx' + q({ from, to }),
+  unpaid: (from: string, to: string) => '/api/shipments/unpaid.xlsx' + q({ from, to }),
+};
+
 /** 분석 엑셀 내려받기 주소 */
 export const analysisXlsxUrl = {
   markets: (from: string, to: string) => '/api/analysis/markets.xlsx' + q({ from, to }),
@@ -364,6 +382,12 @@ export const serverApi: Api = {
   deleteAuction: id => http('DELETE', `/api/prices/auctions/${id}`),
   averages: (from, to) => http('GET', '/api/prices/average' + q({ from, to })),
   pending: () => http('GET', '/api/settlements/pending'),
+  heldReceipts: () => http('GET', '/api/settlements/held'),
+  shipmentLines: (from, to) => http('GET', '/api/shipments/lines' + q({ from, to })),
+  shipmentChangeDate: async (lines, shipDate) => { await http('PUT', '/api/shipments/ship-date', { lines, shipDate }); },
+  shipmentPayments: (from, to) => http('GET', '/api/shipments/payments' + q({ from, to })),
+  shipmentRegisterPayment: input => http('POST', '/api/shipments/payments', { ...input, accountId: input.accountId ?? null }),
+  shipmentCancelPayment: async id => { await http('DELETE', `/api/shipments/payments/${id}`); },
   preview: req => http('POST', '/api/settlements/preview', req),
   confirm: req => http('POST', '/api/settlements/confirm', req),
   previewBatch: req => http('POST', '/api/settlements/batch/preview', req),
@@ -601,6 +625,17 @@ export function demoApi(): Api {
       return m && d ? [{ receiptDate: x.periodFrom, transporter: m.transporterName ?? null, boxes: d.qty ?? 0, amount: d.amount ?? 0, settlementId: x.id }] : [];
     }),
   );   // 간단 장부(F10) 데모 저장소
+  // 출하 콘티·쿠팡 입금(F13) 데모 저장소: 선별 입력에서 줄을 파생하고, 입금은 장부 입금 줄과 함께 만든다
+  const ship = new ShipmentStore({
+    receipts: () => receipts,
+    outlets: () => OUTLETS,
+    member: id => MEMBERS.find(m => m.id === id),
+    weeklyPrice: (date, code) => weekly.get(weekStart(date))?.[code] ?? null,
+    today: localToday,
+    settlementOf: rid => settlements.find(s => s.status === 'CONFIRMED' && s.receiptIds.includes(rid))?.id ?? null,
+    addIncome: (date, amount, memo, accountId) => ledger.addAutoIncome(date, '정산 대금 입금', amount, memo.slice(0, 200), accountId),
+    removeIncome: id => ledger.removeAutoIncome(id),
+  });
   const incu = new IncuStore(() => MEMBERS, localToday);   // 인큐 자재(F8) 데모 저장소
   const docs = new DocumentStore(localToday);                // 작목반 문서함(F12) 데모 저장소
   const photos = new Map<number, ReceiptImage[]>();   // 영수증 사진(데모는 브라우저 메모리에만)
@@ -617,6 +652,8 @@ export function demoApi(): Api {
   };
   type DCarry = { id: number; memberId: number; amount: number; fromId: number; appliedId: number | null };
   const settlements: DSettle[] = [];
+  // 예시 선별(10/30)의 쿠팡2 2콘티는 입금이 끝난 것으로 둔다(쿠팡은 입금이 기록된 콘티만 정산 대상)
+  ship.registerPayment({ payDate: '2026-11-06', amount: 54000, memo: '예시 입금', lines: [{ receiptId: 1, outletGradeId: OUTLETS.find(o => o.code === 'CP2')!.id }] });
   const carries: DCarry[] = [];
   let settleSeq = 1, carrySeq = 1;
   const latestOfReceipts = (ids: number[]) => settlements.filter(s => s.receiptIds.some(id => ids.includes(id))).sort((a, b) => b.id - a.id)[0];
@@ -727,9 +764,20 @@ export function demoApi(): Api {
   };
 
   /** 미리보기: 재정산이면 확정할 때와 같은 금액이 보이도록 이전 판의 효과를 되돌린 상태로 계산한다(저장은 하지 않는다) */
+  /** 새 정산(재정산이 아닌)에 쿠팡 입금이 안 된 콘티가 든 선별 건이 있으면 거부(서버 SettlementService.assertCoupangPaid) */
+  const assertCoupangPaid = (ids: number[]) => {
+    const unpaid = ship.unpaidByReceipt();
+    const held = ids.map(id => receipts.find(x => x.id === id)).filter((r): r is Rec => !!r && unpaid.has(r.id));
+    if (held.length) {
+      const label = held.map(r => `${r.date.slice(5).replace('-', '/')} ${MEMBERS.find(m => m.id === r.memberId)?.name ?? ''}`).join(', ');
+      throw new Error(`쿠팡 입금이 기록되지 않은 콘티가 있어 정산할 수 없습니다(${label}). '출하·쿠팡입금' 화면에서 입금을 먼저 기록해 주세요.`);
+    }
+  };
+
   const previewDemo = (req: PreviewRequest): Preview => {
     const latest = latestOfReceipts(req.receiptIds ?? []);
     const confirmed = latest?.status === 'CONFIRMED' ? latest : undefined;
+    if (!confirmed) assertCoupangPaid(req.receiptIds ?? []);
     return computePreview(req, confirmed && !laterConfirmed(confirmed) ? confirmed : undefined);
   };
 
@@ -788,6 +836,7 @@ export function demoApi(): Api {
     if (ids.length > MAX_BATCH_RECEIPTS) throw new Error(`한 번에 ${MAX_BATCH_RECEIPTS}건까지 정산할 수 있습니다`);
     const rs = ids.map(id => receipts.find(x => x.id === id));
     if (rs.some(r => !r)) throw new Error('선별 건을 찾을 수 없습니다');
+    assertCoupangPaid(ids);
     for (const r of rs as Rec[]) {
       if (r.status !== 'OPEN') throw new Error('이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 진행해 주세요)');
       if (!OUTLETS.some(o => r.qty[o.code])) throw new Error('선별 결과가 없는 건이 들어 있습니다. 선별 결과가 있는 건만 선택해 주세요');
@@ -1114,6 +1163,7 @@ export function demoApi(): Api {
         const after: Record<string, number> = { ...(cur?.qty ?? {}) };
         for (const [code, n] of Object.entries(row.qty ?? {})) { if (n && n > 0) after[code] = n; else delete after[code]; }
         const memo = row.memo == null ? (cur?.memo ?? '') : cleanMemo(row.memo);
+        if (cur) ship.assertEditable(cur.id, cur.qty, after);   // 쿠팡 입금이 기록된 줄은 입금을 먼저 취소해야 고칠 수 있다
         if (row.packingBoxes === 0 && Object.keys(after).length === 0 && !memo) {
           if (cur) {
             if (settlements.some(s => s.receiptIds.includes(cur.id))) { cur.packing = 0; cur.qty = {}; cur.memo = ''; flagResettle(cur.id, names.get(row.memberId), notices); }
@@ -1185,7 +1235,19 @@ export function demoApi(): Api {
       if (idx < 0) throw new Error(`공판 결과를 찾을 수 없습니다: ${id}`);
       auctions.splice(idx, 1);
     },
-    pending: async () => receipts.filter(r => r.status === 'OPEN').map(r => {
+    heldReceipts: async () => {
+      const unpaid = ship.unpaidByReceipt();
+      return receipts.filter(r => r.status === 'OPEN' && unpaid.has(r.id)).map(r => {
+        const m = MEMBERS.find(x => x.id === r.memberId)!;
+        return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq, unpaidConti: unpaid.get(r.id) ?? 0 };
+      }).sort((a, b) => a.receiptDate.localeCompare(b.receiptDate) || a.memberNo - b.memberNo);
+    },
+    shipmentLines: async (from, to) => ship.lines(from, to),
+    shipmentChangeDate: async (lines, shipDate) => ship.changeShipDate(lines, shipDate),
+    shipmentPayments: async (from, to) => ship.listPayments(from, to),
+    shipmentRegisterPayment: async input => ship.registerPayment(input),
+    shipmentCancelPayment: async id => ship.cancelPayment(id),
+    pending: async () => receipts.filter(r => r.status === 'OPEN' && !ship.unpaidByReceipt().has(r.id)).map(r => {
       const m = MEMBERS.find(x => x.id === r.memberId)!;
       const sorted = OUTLETS.reduce((t, o) => t + (r.qty[o.code] ?? 0) * o.boxesPerUnit, 0);
       return { receiptId: r.id, memberId: m.id, memberNo: m.memberNo, memberName: m.name, receiptDate: r.date, seq: r.seq,

@@ -101,12 +101,59 @@ public class SettlementService {
                           FROM receipt_line rl JOIN outlet_grade o ON o.id = rl.outlet_grade_id WHERE rl.receipt_id = r.id)
                   FROM receipt r JOIN member m ON m.id = r.member_id
                  WHERE r.status = 'OPEN'
+                   AND NOT EXISTS (""" + UNPAID_COUPANG_LINE + """
+                       AND sl.receipt_id = r.id)
                  ORDER BY r.receipt_date, m.sort_order, m.member_no
                 """)
                 .query((rs, i) -> new PendingReceipt(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4),
                         rs.getDate(5).toLocalDate(), rs.getInt(6), rs.getLong(7), rs.getLong(9),
                         rs.getString(8) == null ? "" : rs.getString(8)))
                 .list();
+    }
+
+    /**
+     * F13: 쿠팡 입금이 기록되지 않은 콘티(출하 줄)를 가진 선별 건의 조건. 이런 건은 통째로 다음 정산으로 넘긴다.
+     * 입금(payment_id)도 정산(settlement_id)도 없는 쿠팡(작목반 정산 유통) 줄이 미지급이다. 이미 정산된 건의 옛 기록(정산만 있음)은 미지급이 아니다.
+     */
+    private static final String UNPAID_COUPANG_LINE = """
+            SELECT 1 FROM shipment_line sl JOIN outlet_grade xo ON xo.id = sl.outlet_grade_id
+             WHERE xo.group_code = 'DISTRIBUTOR_SETTLED' AND sl.payment_id IS NULL AND sl.settlement_id IS NULL
+            """;
+
+    /** 쿠팡 입금 대기 때문에 이번 정산에서 빠지는 미정산 선별 건 */
+    public record HeldReceipt(long receiptId, long memberId, int memberNo, String memberName, LocalDate receiptDate,
+                              int seq, long unpaidConti) {}
+
+    public List<HeldReceipt> held() {
+        return jdbc.sql("""
+                SELECT r.id, m.id, m.member_no, m.name, r.receipt_date, r.seq,
+                       (SELECT COALESCE(SUM(rl.input_qty), 0) FROM shipment_line sl
+                          JOIN outlet_grade xo ON xo.id = sl.outlet_grade_id
+                          JOIN receipt_line rl ON rl.receipt_id = sl.receipt_id AND rl.outlet_grade_id = sl.outlet_grade_id
+                         WHERE sl.receipt_id = r.id AND xo.group_code = 'DISTRIBUTOR_SETTLED'
+                           AND sl.payment_id IS NULL AND sl.settlement_id IS NULL)
+                  FROM receipt r JOIN member m ON m.id = r.member_id
+                 WHERE r.status = 'OPEN' AND EXISTS (""" + UNPAID_COUPANG_LINE + """
+                       AND sl.receipt_id = r.id)
+                 ORDER BY r.receipt_date, m.sort_order, m.member_no
+                """)
+                .query((rs, i) -> new HeldReceipt(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4),
+                        rs.getDate(5).toLocalDate(), rs.getInt(6), rs.getLong(7)))
+                .list();
+    }
+
+    /** 새 정산(재정산이 아닌)에 쿠팡 입금이 안 된 콘티가 든 선별 건이 있으면 거부한다. 입금을 기록한 뒤 정산하도록 안내한다. */
+    private void assertCoupangPaid(List<Long> receiptIds) {
+        List<String> held = jdbc.sql("""
+                SELECT CONCAT(DATE_FORMAT(r.receipt_date, '%m/%d'), ' ', m.name) FROM receipt r JOIN member m ON m.id = r.member_id
+                 WHERE r.id IN (:ids) AND EXISTS (""" + UNPAID_COUPANG_LINE + """
+                       AND sl.receipt_id = r.id)
+                 ORDER BY r.receipt_date, m.member_no
+                """).param("ids", receiptIds).query(String.class).list();
+        if (!held.isEmpty()) {
+            throw new IllegalStateException("쿠팡 입금이 기록되지 않은 콘티가 있어 정산할 수 없습니다(%s). '출하·쿠팡입금' 화면에서 입금을 먼저 기록해 주세요."
+                    .formatted(String.join(", ", held)));
+        }
     }
 
     // ───── 정산 행 조회 도우미 ─────
@@ -192,6 +239,7 @@ public class SettlementService {
     }
 
     private Preview previewNow(PreviewRequest req) {
+        if (latestOfReceipts(ids(req)).filter(p -> "CONFIRMED".equals(p.status())).isEmpty()) assertCoupangPaid(ids(req));
         Ctx c = build(req);
         SettlementResult r = calculator.calculate(c.input(), c.rates());
         Previous previous = latestOfReceipts(ids(req)).filter(p -> "CONFIRMED".equals(p.status())).map(p -> {
@@ -371,6 +419,7 @@ public class SettlementService {
 
     /** 정산의 효과(인큐 연결·이월 차감·회비 월)를 되돌린다. 그 회원의 가장 최근 정산에만 쓴다. */
     private void revertEffects(Row p) {
+        jdbc.sql("UPDATE shipment_line SET settlement_id = NULL WHERE settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("DELETE FROM incu_deduction WHERE settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("UPDATE material_issue SET settlement_id = NULL WHERE settlement_id = :id").param("id", p.id()).update();
         jdbc.sql("UPDATE carry_over SET applied_settlement_id = NULL WHERE applied_settlement_id = :id").param("id", p.id()).update();
@@ -394,6 +443,7 @@ public class SettlementService {
         String prevFeeMonth = c.member().lastFeeMonth();
 
         if (confirmed.isEmpty()) {
+            assertCoupangPaid(ids);
             long notOpen = jdbc.sql("SELECT COUNT(*) FROM receipt WHERE id IN (:ids) AND status <> 'OPEN'").param("ids", ids).query(Long.class).single();
             if (notOpen > 0) throw new IllegalStateException("이미 정산된 선별 건이 들어 있습니다(재정산은 확정 내역에서 사유와 함께 진행해 주세요)");
         }
@@ -481,6 +531,8 @@ public class SettlementService {
             members.updateLastFeeMonth(c.member().id(), c.feeMonthAfter());
 
         jdbc.sql("UPDATE receipt SET status = 'SETTLED' WHERE id IN (:ids)").param("ids", ids).update();
+        // F13: 이 정산에 들어간 출하 줄에 정산 번호를 남긴다(쿠팡 입금 취소 방지, '정산 완료' 표시)
+        jdbc.sql("UPDATE shipment_line SET settlement_id = :s WHERE receipt_id IN (:ids)").param("s", sid).param("ids", ids).update();
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("payout", r.payout()); after.put("revision", revision); after.put("paidBefore", paidBefore);
         after.put("overpaid", overpaid); after.put("reason", reason); after.put("receipts", ids.size());

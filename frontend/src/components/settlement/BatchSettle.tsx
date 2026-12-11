@@ -7,6 +7,7 @@ import { docFromPreview } from '../../domain/statement';
 import { won } from '../../domain/settlement';
 import { emptyOpt, feeText, groupPendingByDate, incuAmountOf, selectedReceiptIds, toMemberOption, type MemberOpt } from '../../domain/settlementFlow';
 import { localToday as today } from '../../domain/date';
+import type { HeldReceipt } from '../../domain/shipment';
 
 const msgOf = (e: unknown) => String((e as Error)?.message ?? e);
 
@@ -33,9 +34,10 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const [held, setHeld] = useState<HeldReceipt[]>([]);   // 쿠팡 입금이 기록되지 않아 이번 정산에서 빠지는 선별 건(F13)
   const loadPending = useCallback(async () => {
-    const [p, o] = await Promise.all([api.pending(), api.outlets()]);
-    setPending(p); setOutlets(o);
+    const [p, o, h] = await Promise.all([api.pending(), api.outlets(), api.heldReceipts()]);
+    setPending(p); setOutlets(o); setHeld(h);
   }, [api]);
   useEffect(() => { loadPending().catch(e => setError(msgOf(e))); }, [loadPending]);
   useEffect(() => {
@@ -135,6 +137,12 @@ export function BatchSettle({ api, suppliesMenu, onGo }: { api: Api; suppliesMen
           </tbody>
         </table>
         {noLines > 0 && <p className="hint">선별 결과(출고처별 수량)가 비어 있는 {noLines}건은 목록에서 제외했습니다.</p>}
+        {held.length > 0 && (
+          <p className="hint" role="status">
+            쿠팡 입금이 기록되지 않은 콘티가 있는 {held.length}건은 이번 정산에서 빠졌습니다({held.map(h => `${h.receiptDate.slice(5).replace('-', '/')} ${h.memberNo}번 ${h.memberName} 쿠팡 ${h.unpaidConti}콘티`).join(', ')}).
+            '출하·쿠팡입금' 화면에서 입금을 기록하면 다음 정산에 들어갑니다.
+          </p>
+        )}
 
         <h2>2. 정산 조건</h2>
         <div className="toolbar">

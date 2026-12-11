@@ -16,6 +16,9 @@ describe('일괄 정산 시연 모드(서버와 같은 시나리오)', () => {
     await save('2026-12-02', [{ memberId: 1, qty: { EMART: 14, CP2: 2, A_SPECIAL: 40 } }, { memberId: 2, qty: { EMART: 5, A_SPECIAL: 20 } }]);
     await save('2026-12-03', [{ memberId: 1, qty: { A_SPECIAL: 20 } }]);
     await save('2026-12-09', [{ memberId: 1, qty: { EMART: 10, A_SPECIAL: 20 } }]);
+    // 쿠팡은 입금이 기록된 콘티만 정산 대상(F13): 12/02 회원1의 쿠팡2 2콘티(4박스 × 13,500원 = 54,000원)를 입금 처리해 둔다
+    const cp2 = (await api.shipmentLines('2026-12-01', '2026-12-31')).find(l => l.outletCode === 'CP2')!;
+    await api.shipmentRegisterPayment({ payDate: '2026-12-04', amount: 54000, memo: '', lines: [{ receiptId: cp2.receiptId, outletGradeId: cp2.outletGradeId }] });
     const pending = (await api.pending()).filter(p => p.receiptDate >= '2026-12-02');
     return { api, save, ids: pending.map(p => p.receiptId), pending };
   };
@@ -158,6 +161,8 @@ describe('회원별 작기 요약·정산서(시연 모드)', () => {
     await save('2026-12-02', [{ memberId: 1, qty: { EMART: 14, CP2: 2, A_SPECIAL: 40 } }, { memberId: 2, qty: { EMART: 5, A_SPECIAL: 20 } }]);
     await save('2026-12-03', [{ memberId: 1, qty: { A_SPECIAL: 20 } }]);
     await save('2026-12-09', [{ memberId: 1, qty: { EMART: 10, A_SPECIAL: 20 } }]);
+    const cp2 = (await api.shipmentLines('2026-12-01', '2026-12-31')).find(l => l.outletCode === 'CP2')!;   // 쿠팡은 입금 기록 후 정산
+    await api.shipmentRegisterPayment({ payDate: '2026-12-04', amount: 54000, memo: '', lines: [{ receiptId: cp2.receiptId, outletGradeId: cp2.outletGradeId }] });
     const ids = (await api.pending()).filter(p => p.receiptDate >= '2026-12-02').map(p => p.receiptId);
     await api.confirmBatch({ receiptIds: ids, settleDate: '2026-12-10', chargeFee: false,
       memberOptions: [{ memberId: 2, manualDeductions: [{ type: 'MANUAL', memo: '파레트', amount: 5000 }, { type: 'MANUAL', memo: '분실', amount: 3000 }] }] });

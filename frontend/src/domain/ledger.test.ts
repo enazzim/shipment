@@ -64,7 +64,7 @@ describe('월급', () => {
     expect([l.rows.length, l.rows[0].category, l.rows[0].amount, l.rows[0].auto]).toEqual([1, '인건비', 1_900_000, true]);
     expect(s.wageMonth('2026-10')).toMatchObject({ paidTotal: 1_900_000, dueTotal: 3_800_000 });
     expect(msg(() => s.payWage({ month: '2026-10', workerId: 1 }))).toContain('이미 지급');
-    expect(msg(() => s.deleteEntry(l.rows[0].id))).toContain('지급을 취소');
+    expect(msg(() => s.deleteEntry(l.rows[0].id))).toContain('해당 화면에서 취소');
     s.cancelWage(id);
     expect(s.listEntries('2026-10-01', '2026-10-31').rows.length).toBe(0);
   });

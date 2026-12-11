@@ -5,6 +5,7 @@ import kr.hwangso.settle.master.MasterRepository;
 import kr.hwangso.settle.master.Outlet;
 import kr.hwangso.settle.member.Member;
 import kr.hwangso.settle.member.MemberRepository;
+import kr.hwangso.settle.shipment.ShipmentService;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
@@ -24,12 +25,15 @@ public class ReceiptService {
     private final MasterRepository master;
     private final MemberRepository members;
     private final AuditLog audit;
+    private final ShipmentService shipments;
 
-    public ReceiptService(JdbcClient jdbc, MasterRepository master, MemberRepository members, AuditLog audit) {
+    public ReceiptService(JdbcClient jdbc, MasterRepository master, MemberRepository members, AuditLog audit,
+                          ShipmentService shipments) {
         this.jdbc = jdbc;
         this.master = master;
         this.members = members;
         this.audit = audit;
+        this.shipments = shipments;
     }
 
     private record ReceiptHead(long id, long memberId, String status, int packingBoxes, String memo) {}
@@ -179,6 +183,8 @@ public class ReceiptService {
             String before = ReceiptRules.describe(stored, storedPacking, storedMemo);
             String now = ReceiptRules.describe(after, afterPacking, afterMemo);
             if (existing.isPresent() && before.equals(now)) continue;     // 바뀐 것이 없으면 건드리지 않는다
+            // 쿠팡 입금(지급 완료)이 기록된 줄은 수량을 바꾸거나 지울 수 없다(입금을 먼저 취소)
+            if (existing.isPresent()) shipments.assertEditable(existing.get().id(), stored, after);
 
             boolean becomesEmpty = afterPacking == 0 && after.isEmpty() && afterMemo.isEmpty();
             if (becomesEmpty) {
@@ -188,6 +194,7 @@ public class ReceiptService {
                     // 정산 기록이 걸려 있는 건은 지우지 않고 비운다(정산 기록은 그대로 남는다)
                     jdbc.sql("DELETE FROM receipt_line WHERE receipt_id = :id").param("id", id).update();
                     jdbc.sql("UPDATE receipt SET packing_boxes = 0, memo = NULL WHERE id = :id").param("id", id).update();
+                    shipments.sync(id);
                     flagResettle(id, active.get(row.memberId()), notices);
                 } else {
                     jdbc.sql("DELETE FROM receipt WHERE id = :id").param("id", id).update();
@@ -226,6 +233,7 @@ public class ReceiptService {
                     }
                 }
             }
+            shipments.sync(receiptId);     // 이마트·쿠팡 줄에 맞춰 출하 줄을 만들거나 지운다
             if (existing.isPresent()) flagResettle(receiptId, active.get(row.memberId()), notices);
             audit.record("RECEIPT", receiptId, existing.isPresent() ? "UPDATE" : "CREATE",
                     existing.isPresent() ? auditMap(req, row.memberId(), before) : null, auditMap(req, row.memberId(), now));

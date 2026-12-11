@@ -59,7 +59,7 @@ public class LedgerService {
         Account filter = accountId == null ? null : account(accountId);
         List<Entry> rows = jdbc.sql("""
                 SELECT e.id, e.entry_date, e.direction, e.category, e.amount, e.member_id, m.name, e.memo, e.receipt_file,
-                       EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id),
+                       EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id) OR EXISTS (SELECT 1 FROM coupang_payment c WHERE c.ledger_id = e.id),
                        e.account_id, a.name, e.transfer_id IS NOT NULL
                   FROM ledger_entry e LEFT JOIN member m ON m.id = e.member_id JOIN bank_account a ON a.id = e.account_id
                  WHERE e.entry_date BETWEEN :f AND :t AND (:d IS NULL OR e.direction = :d) AND (:c IS NULL OR e.category = :c)
@@ -140,7 +140,7 @@ public class LedgerService {
     private Entry entry(long id) {
         return jdbc.sql("""
                 SELECT e.id, e.entry_date, e.direction, e.category, e.amount, e.member_id, m.name, e.memo, e.receipt_file,
-                       EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id),
+                       EXISTS (SELECT 1 FROM wage_payment w WHERE w.ledger_id = e.id) OR EXISTS (SELECT 1 FROM transport_payment t WHERE t.ledger_id = e.id) OR EXISTS (SELECT 1 FROM coupang_payment c WHERE c.ledger_id = e.id),
                        e.account_id, a.name, e.transfer_id IS NOT NULL
                   FROM ledger_entry e LEFT JOIN member m ON m.id = e.member_id JOIN bank_account a ON a.id = e.account_id WHERE e.id = :i
                 """).param("i", id).query((rs, n) -> entryOf(rs)).optional()
@@ -151,7 +151,7 @@ public class LedgerService {
     public void updateEntry(long id, EntryInput in, LocalDate today) {
         var old = entry(id);
         if (old.transfer()) throw new IllegalArgumentException("통장 간 이체 기록은 고칠 수 없습니다. 통장 탭에서 이체를 취소한 뒤 다시 기록해 주세요");
-        if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소한 뒤 다시 기록해 주세요");
+        if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급, 쿠팡 입금에서 만든 기록은 해당 화면에서 취소한 뒤 다시 기록해 주세요");
         var c = clean(in, today, old.accountId());
         jdbc.sql("UPDATE ledger_entry SET entry_date=:d, direction=:dir, category=:c, amount=:a, member_id=:m, memo=:memo, receipt_file=:r, account_id=:acc WHERE id=:i")
                 .param("d", c.date()).param("dir", c.direction()).param("c", c.category()).param("a", c.amount())
@@ -163,7 +163,7 @@ public class LedgerService {
     public void deleteEntry(long id) {
         var old = entry(id);
         if (old.transfer()) throw new IllegalArgumentException("통장 간 이체 기록은 지울 수 없습니다. 통장 탭에서 이체를 취소해 주세요");
-        if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소해 주세요");
+        if (old.auto()) throw new IllegalArgumentException("월급·운송비 지급, 쿠팡 입금에서 만든 기록은 해당 화면에서 취소해 주세요");
         jdbc.sql("DELETE FROM ledger_entry WHERE id = :i").param("i", id).update();
         audit.record("LEDGER", id, "DELETE", map(new Clean(old.entryDate(), old.direction(), old.category(), old.amount(), old.memberId(), old.memo(), null, old.accountId())), null);
     }
@@ -174,6 +174,24 @@ public class LedgerService {
         jdbc.sql("INSERT INTO ledger_entry (entry_date, direction, category, amount, memo, account_id) VALUES (:d, 'OUT', :c, :a, :m, :acc)")
                 .param("d", date).param("c", category).param("a", amount).param("m", memo).param("acc", acc).update(kh);
         return kh.getKey().longValue();
+    }
+
+    /** 다른 화면(쿠팡 입금 등)이 쓰는 통장 확인: 비우면 기본 통장, 사용 중지한 통장은 거부 */
+    public long usableAccountId(Long accountId) {
+        return usableAccount(accountId, null);
+    }
+
+    /** 쿠팡 입금처럼 다른 화면이 만드는 입금(IN) 줄. 항목은 직접 입력과 같은 '정산 대금 입금' 등을 쓴다. */
+    public long recordAutoIncome(LocalDate date, String category, long amount, String memo, long accountId) {
+        var kh = new GeneratedKeyHolder();
+        jdbc.sql("INSERT INTO ledger_entry (entry_date, direction, category, amount, memo, account_id) VALUES (:d, 'IN', :c, :a, :m, :acc)")
+                .param("d", date).param("c", category).param("a", amount).param("m", memo).param("acc", accountId).update(kh);
+        return kh.getKey().longValue();
+    }
+
+    /** 다른 화면이 만든 장부 줄을 지운다(그 화면에서 기록을 취소할 때) */
+    public void removeAutoEntry(long ledgerId) {
+        jdbc.sql("DELETE FROM ledger_entry WHERE id = :i").param("i", ledgerId).update();
     }
 
     // ───────────────────────── 통장 ─────────────────────────

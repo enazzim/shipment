@@ -130,12 +130,13 @@ export class LedgerStore {
   private wages: { id: number; workerId: number; month: string; amount: number; paidAt: string; ledgerId: number }[] = [];
   private tpays: { id: number; month: string; transporter: string; boxes: number; amount: number; paidAt: string; ledgerId: number }[] = [];
   private accounts: Account[] = [{ id: 1, name: '법인통장', kind: 'CORPORATE', bankName: null, accountNo: null, isDefault: true, active: true, openingBalance: 0, balance: 0 }];
+  private autoIncomes = new Set<number>();   // 쿠팡 입금(F13)에서 만든 입금 줄: 해당 화면에서만 취소할 수 있다
   private seq = { entry: 1, worker: 4, wage: 1, tpay: 1, account: 2 };
 
   constructor(private memberName: (id: number) => string | null, private today: () => string, private transportFacts: () => TransportFact[], private fiscalStart = 7) {}
 
   private entryAccount(id: number): number { return this.entries.find(e => e.id === id)?.accountId ?? 1; }
-  private isAuto(id: number) { return this.wages.some(w => w.ledgerId === id) || this.tpays.some(t => t.ledgerId === id); }
+  private isAuto(id: number) { return this.wages.some(w => w.ledgerId === id) || this.tpays.some(t => t.ledgerId === id) || this.autoIncomes.has(id); }
   private view(e: Stored): Entry {
     const { transferId, ...rest } = e;
     return { ...rest, memberName: e.memberId == null ? null : this.memberName(e.memberId), auto: this.isAuto(e.id), accountName: this.account(e.accountId).name, transfer: transferId != null, balance: null };
@@ -232,19 +233,31 @@ export class LedgerStore {
     return id;
   }
 
+  /** 쿠팡 입금(F13)이 만드는 입금 줄. 통장을 비우면 기본 통장 */
+  addAutoIncome(date: string, category: string, amount: number, memo: string, accountId?: number | null): { ledgerId: number; accountId: number; accountName: string } {
+    const acc = this.usable(accountId), id = this.seq.entry++;
+    this.entries.push({ id, entryDate: date, direction: 'IN', category, amount, memberId: null, memo, receiptFile: null, accountId: acc });
+    this.autoIncomes.add(id);
+    return { ledgerId: id, accountId: acc, accountName: this.account(acc).name };
+  }
+  removeAutoIncome(id: number): void {
+    this.autoIncomes.delete(id);
+    this.entries = this.entries.filter(e => e.id !== id);
+  }
+
   private find(id: number) { return this.entries.find(e => e.id === id) ?? fail(`기록을 찾을 수 없습니다: ${id}`); }
 
   updateEntry(id: number, input: EntryInput): void {
     const e = this.find(id);
     if (e.transferId != null) fail('통장 간 이체 기록은 고칠 수 없습니다. 통장 탭에서 이체를 취소한 뒤 다시 기록해 주세요');
-    if (this.isAuto(id)) fail('월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소한 뒤 다시 기록해 주세요');
+    if (this.isAuto(id)) fail('월급·운송비 지급, 쿠팡 입금에서 만든 기록은 해당 화면에서 취소한 뒤 다시 기록해 주세요');
     Object.assign(e, this.clean(input, e.accountId));
   }
 
   deleteEntry(id: number): void {
     const e = this.find(id);
     if (e.transferId != null) fail('통장 간 이체 기록은 지울 수 없습니다. 통장 탭에서 이체를 취소해 주세요');
-    if (this.isAuto(id)) fail('월급·운송비 지급에서 만든 기록은 해당 화면에서 지급을 취소해 주세요');
+    if (this.isAuto(id)) fail('월급·운송비 지급, 쿠팡 입금에서 만든 기록은 해당 화면에서 취소해 주세요');
     this.entries = this.entries.filter(e => e.id !== id);
   }
 

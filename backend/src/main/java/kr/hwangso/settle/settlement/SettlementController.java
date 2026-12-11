@@ -23,6 +23,12 @@ public class SettlementController {
         return service.pending();
     }
 
+    /** 쿠팡 입금이 기록되지 않아 이번 정산에서 빠지는 선별 건(F13) */
+    @GetMapping("/held")
+    public List<SettlementService.HeldReceipt> held() {
+        return service.held();
+    }
+
     /** 저장하지 않고 계산만(정산 화면 미리보기) */
     @PostMapping("/preview")
     public SettlementService.Preview preview(@RequestBody SettlementService.PreviewRequest req) {
